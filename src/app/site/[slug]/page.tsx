@@ -8,6 +8,8 @@ import { getWebsiteForViewerBySlug } from "@/server/services/website.service";
 import { StorefrontRenderer } from "@/components/site/storefront-renderer";
 import { Card } from "@/components/ui/card";
 
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata({
   params,
 }: {

@@ -37,37 +37,40 @@ export async function POST(request: Request) {
 
     await connectDB();
 
-    const recipient = getAdminContactRecipient();
-    let emailStatus: "SENT" | "SKIPPED" | "FAILED" = "SKIPPED";
-
-    if (recipient) {
-      const html = await renderEmailTemplate(
-        SalesContactEmail({
-          senderName: parsed.name,
-          senderEmail: parsed.email,
-          subject: parsed.subject,
-          message: parsed.message,
-          sourceLabel: "Startify Contact Page (/contact)",
-        })
-      );
-
-      const delivery = await deliverEmail({
-        to: recipient,
-        subject: `[Startify Contact] ${parsed.subject}`,
-        html,
-        replyTo: parsed.email,
-      });
-      emailStatus = delivery.status;
-    }
-
     const saved = await ContactSubmission.create({
       name: parsed.name,
       email: parsed.email,
       subject: parsed.subject,
       message: parsed.message,
       ipAddress: ip,
-      emailStatus,
+      emailStatus: "SKIPPED",
+      isRead: false,
     });
+
+    const unreadCount = await ContactSubmission.countDocuments({ isRead: false });
+    const recipient = getAdminContactRecipient();
+    let emailStatus: "SENT" | "SKIPPED" | "FAILED" = "SKIPPED";
+
+    if (recipient && unreadCount >= 10) {
+      const html = await renderEmailTemplate(
+        SalesContactEmail({
+          senderName: parsed.name,
+          senderEmail: parsed.email,
+          subject: `[${unreadCount} Unread Messages] ${parsed.subject}`,
+          message: `You have ${unreadCount} unread messages in the Admin Dashboard.\n\nLatest message:\n${parsed.message}`,
+          sourceLabel: "Startify Admin Alert (10+ Unread Messages)",
+        })
+      );
+
+      const delivery = await deliverEmail({
+        to: recipient,
+        subject: `[Startify Admin] ${unreadCount} Unread Contact Messages`,
+        html,
+        replyTo: parsed.email,
+      });
+      emailStatus = delivery.status;
+      await ContactSubmission.findByIdAndUpdate(saved._id, { emailStatus });
+    }
 
     return ok({ sent: true, id: saved._id.toString(), emailStatus }, 201, requestId);
   } catch (error) {

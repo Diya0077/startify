@@ -4,3 +4,6 @@ export * from "./crm.model";
 export * from "./operations.model";
 export * from "./billing.model";
 export * from "./growth.model";
+export * from "./domain.model";
+export * from "./website-payment.model";
+export * from "./review.model";

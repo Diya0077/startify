@@ -245,6 +245,13 @@ export async function updateBusinessProfile(
     throw new AppError("NOT_FOUND", "Business not found.", 404);
   }
 
+  if (typeof updates.logo === "string" && updates.logo.trim()) {
+    await User.updateOne(
+      { _id: actorId, $or: [{ avatar: { $exists: false } }, { avatar: "" }, { avatar: null }] },
+      { $set: { avatar: updates.logo.trim() } }
+    );
+  }
+
   await recordAuditLog({
     businessId,
     actorId,

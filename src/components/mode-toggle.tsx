@@ -6,7 +6,7 @@ import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 
 export function ModeToggle() {
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
   const mounted = React.useSyncExternalStore(
     () => () => {},
     () => true,
@@ -15,13 +15,21 @@ export function ModeToggle() {
 
   if (!mounted) return null;
 
+  const isDark = resolvedTheme === "dark";
+
   const toggleTheme = () => {
-    setTheme(theme === "dark" ? "light" : "dark");
+    setTheme(isDark ? "light" : "dark");
   };
 
   return (
-    <Button variant="outline" size="icon" onClick={toggleTheme} className="cursor-pointer">
-      {theme === "dark" ? (
+    <Button
+      variant="outline"
+      size="icon"
+      onClick={toggleTheme}
+      className="cursor-pointer"
+      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+    >
+      {isDark ? (
         <Sun className="h-[1.2rem] w-[1.2rem] transition-all" />
       ) : (
         <Moon className="h-[1.2rem] w-[1.2rem] transition-all" />

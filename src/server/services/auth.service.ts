@@ -5,7 +5,7 @@ import { OtpVerificationEmail } from "@/server/emails/OtpVerificationEmail";
 import { renderEmailTemplate } from "@/server/integrations/mailer";
 import { User } from "@/server/models";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
-import { createUserSession, revokeAllUserSessions } from "@/server/auth/session";
+import { createUserSession, isPlatformAdminEmail, revokeAllUserSessions } from "@/server/auth/session";
 import { generateSecureToken, sha256 } from "@/server/security/crypto";
 import { AppError } from "@/server/security/http";
 import { recordAuditLog } from "./audit.service";
@@ -159,6 +159,7 @@ export async function loginUser(params: {
       email: user.email,
       avatar: user.avatar,
       emailVerified: Boolean(user.emailVerified),
+      isPlatformAdmin: isPlatformAdminEmail(user.email, user.systemRole),
     },
     workspaces,
     activeBusinessId: defaultWorkspaceId,

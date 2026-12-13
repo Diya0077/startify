@@ -40,7 +40,20 @@ export const updateWebsiteSchema = z.object({
           sticky: z.boolean().optional(),
           showThemeToggle: z.boolean().optional(),
           showWhatsappCta: z.boolean().optional(),
+          showCta: z.boolean().optional(),
           ctaLabel: z.string().trim().max(40).optional(),
+          ctaHref: z.string().trim().max(200).optional(),
+          buttons: z
+            .array(
+              z.object({
+                id: z.string().min(1),
+                label: z.string().trim().min(1).max(40),
+                href: z.string().trim().min(1).max(200),
+                variant: z.enum(["solid", "outline"]).optional(),
+              })
+            )
+            .max(4)
+            .optional(),
           links: z
             .array(
               z.object({
@@ -94,6 +107,16 @@ export const updateWebsiteSchema = z.object({
               })
             )
             .max(12)
+            .optional(),
+          socialLinks: z
+            .array(
+              z.object({
+                id: z.string().min(1),
+                platform: z.enum(["youtube", "instagram", "facebook", "x", "snapchat"]),
+                url: z.string().trim().max(500),
+              })
+            )
+            .max(10)
             .optional(),
         })
         .optional(),

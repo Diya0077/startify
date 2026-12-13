@@ -28,7 +28,7 @@ export default function SignInPage() {
     setLoading(true);
     try {
       const data = await apiFetch<{
-        user: { id: string; emailVerified: boolean };
+        user: { id: string; emailVerified: boolean; isPlatformAdmin?: boolean };
         workspaces: Array<{ businessId: string }>;
       }>("/api/auth/login", {
         method: "POST",
@@ -37,7 +37,11 @@ export default function SignInPage() {
 
       toast.success("Welcome back!");
       router.push(
-        data.workspaces.length > 0 ? `/u/${data.user.id}/dashboard` : "/onboarding"
+        data.user.isPlatformAdmin
+          ? "/admin"
+          : data.workspaces.length > 0
+            ? `/u/${data.user.id}/dashboard`
+            : "/onboarding"
       );
       router.refresh();
     } catch (err) {

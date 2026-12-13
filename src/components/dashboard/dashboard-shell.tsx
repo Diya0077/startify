@@ -28,6 +28,7 @@ import {
   Settings,
   Shield,
   Sparkles,
+  Star,
   Users,
   UsersRound,
 } from "lucide-react";
@@ -111,6 +112,7 @@ export function DashboardShell({
     () => [
       { label: "Overview", href: baseHref, icon: LayoutDashboard },
       { label: "Website", href: `${baseHref}/website`, icon: Globe },
+      { label: "Reviews", href: `${baseHref}/reviews`, icon: Star },
       { label: industryTerminology.customerPlural || "Customers", href: `${baseHref}/customers`, icon: Users },
       { label: "Leads", href: `${baseHref}/leads`, icon: Kanban },
       { label: industryTerminology.bookingPlural || "Bookings", href: `${baseHref}/bookings`, icon: CalendarClock },
@@ -517,10 +519,10 @@ export function DashboardShell({
               href={`${baseHref}/settings?tab=account`}
               className="hidden items-center gap-2 rounded-full border border-border/70 bg-muted/30 py-1 pl-1 pr-3 transition hover:bg-muted sm:inline-flex"
             >
-              {user.avatar ? (
+              {user.avatar || business.logo ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={user.avatar}
+                  src={user.avatar || business.logo}
                   alt={user.name}
                   className="h-7 w-7 rounded-full object-cover"
                 />

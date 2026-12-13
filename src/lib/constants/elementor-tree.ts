@@ -12,7 +12,37 @@ export type ElementorWidgetType =
   | "button"
   | "cta"
   | "divider"
-  | "spacer";
+  | "spacer"
+  | "video"
+  | "pricing"
+  | "booking"
+  | "payment"
+  | "social"
+  | "navbar"
+  | "footer";
+
+export interface ResponsiveVisibility {
+  desktop?: boolean;
+  tablet?: boolean;
+  mobile?: boolean;
+}
+
+export interface ResponsiveStyleOverride {
+  align?: "left" | "center" | "right";
+  fontSize?: "sm" | "md" | "lg" | "xl" | "2xl";
+  padding?: "none" | "sm" | "md" | "lg";
+  margin?: "none" | "sm" | "md" | "lg";
+  display?: "flex" | "grid";
+  flexDirection?: "row" | "column";
+  gridColumns?: 1 | 2 | 3 | 4;
+  gap?: "none" | "sm" | "md" | "lg";
+}
+
+export interface ResponsiveStyles {
+  desktop?: ResponsiveStyleOverride;
+  tablet?: ResponsiveStyleOverride;
+  mobile?: ResponsiveStyleOverride;
+}
 
 export interface ContainerSettings {
   display: "flex" | "grid";
@@ -27,6 +57,9 @@ export interface ContainerSettings {
   textColor?: string;
   borderRadius?: "none" | "md" | "xl" | "2xl";
   border?: boolean;
+  margin?: "none" | "sm" | "md" | "lg";
+  visibility?: ResponsiveVisibility;
+  responsive?: ResponsiveStyles;
 }
 
 export interface WidgetSettings {
@@ -35,6 +68,18 @@ export interface WidgetSettings {
   body?: string;
   buttonText?: string;
   buttonHref?: string;
+  buttonWidth?: "auto" | "full";
+  buttonSize?: "sm" | "md" | "lg" | "xl";
+  buttonVariant?: "solid" | "outline" | "ghost";
+  buttons?: Array<{
+    id: string;
+    text: string;
+    href: string;
+    variant?: "solid" | "outline" | "ghost";
+    bgColor?: string;
+    textColor?: string;
+    fullWidth?: boolean;
+  }>;
   imageUrl?: string;
   align?: "left" | "center" | "right";
   fontSize?: "sm" | "md" | "lg" | "xl" | "2xl";
@@ -42,7 +87,23 @@ export interface WidgetSettings {
   bgColor?: string;
   borderRadius?: "none" | "md" | "xl" | "2xl";
   padding?: "none" | "sm" | "md" | "lg";
+  margin?: "none" | "sm" | "md" | "lg";
   height?: number;
+  videoUrl?: string;
+  fontWeight?: "normal" | "medium" | "semibold" | "bold";
+  paymentAmount?: number;
+  paymentDescription?: string;
+  socialLinks?: Array<{ platform: string; url: string }>;
+  pricingPlans?: Array<{
+    name: string;
+    price: string;
+    description?: string;
+    features?: string[];
+    ctaText?: string;
+    highlighted?: boolean;
+  }>;
+  visibility?: ResponsiveVisibility;
+  responsive?: ResponsiveStyles;
 }
 
 export interface ContainerNode {
@@ -64,6 +125,7 @@ export interface WidgetNode {
 export type ElementorNode = ContainerNode | WidgetNode;
 
 export interface LayoutTree {
+  schemaVersion?: number;
   rootId: string;
   nodes: Record<string, ElementorNode>;
 }

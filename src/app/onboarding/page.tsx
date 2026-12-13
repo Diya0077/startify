@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
+import { Lottie } from "lottie-react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -49,6 +50,9 @@ export default function OnboardingPage() {
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [currency, setCurrency] = useState("INR");
   const [loading, setLoading] = useState(false);
+  const [checkingAvailability, setCheckingAvailability] = useState(false);
+  const [nameAvailable, setNameAvailable] = useState<boolean | null>(null);
+  const [slugAvailable, setSlugAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -88,6 +92,42 @@ export default function OnboardingPage() {
         .slice(0, 48) || "your-business"
     );
   }, [customSlug, name]);
+
+  useEffect(() => {
+    const trimmedName = name.trim();
+    const effectiveSlug = previewSlug === "your-business" ? "" : previewSlug;
+    if (trimmedName.length < 2 && effectiveSlug.length < 2) {
+      setNameAvailable(null);
+      setSlugAvailable(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setCheckingAvailability(true);
+      try {
+        const res = await apiFetch<{ nameAvailable: boolean; slugAvailable: boolean }>(
+          `/api/workspaces/check-availability?name=${encodeURIComponent(trimmedName)}&slug=${encodeURIComponent(effectiveSlug)}`
+        );
+        if (!cancelled) {
+          setNameAvailable(trimmedName.length >= 2 ? res.nameAvailable : null);
+          setSlugAvailable(effectiveSlug.length >= 2 ? res.slugAvailable : null);
+        }
+      } catch {
+        if (!cancelled) {
+          setNameAvailable(null);
+          setSlugAvailable(null);
+        }
+      } finally {
+        if (!cancelled) setCheckingAvailability(false);
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [name, previewSlug]);
 
   async function handleCreateWorkspace(e: React.FormEvent) {
     e.preventDefault();
@@ -261,19 +301,56 @@ export default function OnboardingPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <form onSubmit={handleCreateWorkspace} className="space-y-5">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="biz-name">Business name *</Label>
-                    <Input
-                      id="biz-name"
-                      required
-                      minLength={2}
-                      placeholder="e.g., Aura Luxe Salon"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </div>
+              <div className="grid items-stretch gap-6 lg:grid-cols-12">
+                <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-border/60 bg-gradient-to-br from-blue-500/10 via-cyan-500/5 to-transparent p-6 text-center lg:col-span-5">
+                  <Lottie
+                    src="/animations/present.json"
+                    autoplay
+                    loop
+                    className="h-52 w-full max-w-[240px] sm:h-64"
+                  />
+                  <p className="mt-3 text-sm font-semibold">Your workspace is almost ready</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    We will pre-configure your {INDUSTRIES[industry].name} site, CRM, and bookings.
+                  </p>
+                </div>
+
+                <form onSubmit={handleCreateWorkspace} className="space-y-5 lg:col-span-7">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="biz-name">
+                        Business name <span className="text-red-500">*</span>
+                      </Label>
+                      <Input
+                        id="biz-name"
+                        required
+                        minLength={2}
+                        placeholder="e.g., Aura Luxe Salon"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                      {name.trim().length >= 2 && (
+                        <p
+                          className={`text-[11px] ${
+                            checkingAvailability
+                              ? "text-muted-foreground"
+                              : nameAvailable === false
+                                ? "font-medium text-destructive"
+                                : nameAvailable === true
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-muted-foreground"
+                          }`}
+                        >
+                          {checkingAvailability
+                            ? "Checking availability..."
+                            : nameAvailable === false
+                              ? "Business name is already taken."
+                              : nameAvailable === true
+                                ? "Business name is available."
+                                : null}
+                        </p>
+                      )}
+                    </div>
 
                   <div className="space-y-1.5">
                     <Label htmlFor="biz-slug">Public Site Slug (Optional)</Label>
@@ -286,6 +363,27 @@ export default function OnboardingPage() {
                     <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
                       <Globe className="h-3 w-3 text-primary" /> Preview URL: <code>/site/{previewSlug}</code>
                     </p>
+                    {previewSlug.length >= 2 && previewSlug !== "your-business" && (
+                      <p
+                        className={`text-[11px] ${
+                          checkingAvailability
+                            ? "text-muted-foreground"
+                            : slugAvailable === false
+                              ? "font-medium text-destructive"
+                              : slugAvailable === true
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-muted-foreground"
+                        }`}
+                      >
+                        {checkingAvailability
+                          ? "Checking slug..."
+                          : slugAvailable === false
+                            ? "This slug is already taken."
+                            : slugAvailable === true
+                              ? "Slug is available."
+                              : null}
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">
@@ -369,13 +467,19 @@ export default function OnboardingPage() {
                     type="submit"
                     size="lg"
                     className="rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white"
-                    disabled={loading}
+                    disabled={
+                      loading ||
+                      checkingAvailability ||
+                      nameAvailable === false ||
+                      slugAvailable === false
+                    }
                   >
                     {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Launch Workspace
                   </Button>
                 </div>
               </form>
+              </div>
             </CardContent>
           </Card>
         )}

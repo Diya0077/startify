@@ -29,7 +29,10 @@ export interface IWebsite extends Document {
       sticky: boolean;
       showThemeToggle: boolean;
       showWhatsappCta: boolean;
+      showCta?: boolean;
       ctaLabel: string;
+      ctaHref?: string;
+      buttons?: Array<{ id: string; label: string; href: string; variant?: "solid" | "outline" }>;
       links: Array<{ id: string; label: string; href: string }>;
     };
     hero: {
@@ -52,6 +55,11 @@ export interface IWebsite extends Document {
       copyrightText?: string;
       links: Array<{ id: string; label: string; href: string }>;
       images: Array<{ url: string; caption?: string }>;
+      socialLinks?: Array<{
+        id: string;
+        platform: "youtube" | "instagram" | "facebook" | "x" | "snapchat";
+        url: string;
+      }>;
     };
     layoutTree?: LayoutTree;
     customBlocks?: Array<{
@@ -115,7 +123,20 @@ const WebsiteSchema = new Schema<IWebsite>(
         sticky: { type: Boolean, default: true },
         showThemeToggle: { type: Boolean, default: true },
         showWhatsappCta: { type: Boolean, default: true },
+        showCta: { type: Boolean, default: true },
         ctaLabel: { type: String, default: "Book Now", maxlength: 40 },
+        ctaHref: { type: String, default: "#contact", maxlength: 200 },
+        buttons: {
+          type: [
+            {
+              id: { type: String, required: true },
+              label: { type: String, required: true, maxlength: 40 },
+              href: { type: String, required: true, maxlength: 200 },
+              variant: { type: String, enum: ["solid", "outline"], default: "solid" },
+            },
+          ],
+          default: undefined,
+        },
         links: {
           type: [
             {
@@ -166,6 +187,20 @@ const WebsiteSchema = new Schema<IWebsite>(
             {
               url: { type: String, required: true },
               caption: { type: String, maxlength: 140 },
+            },
+          ],
+          default: [],
+        },
+        socialLinks: {
+          type: [
+            {
+              id: { type: String, required: true },
+              platform: {
+                type: String,
+                enum: ["youtube", "instagram", "facebook", "x", "snapchat"],
+                required: true,
+              },
+              url: { type: String, required: true, maxlength: 500 },
             },
           ],
           default: [],
@@ -230,6 +265,10 @@ const WebsiteSchema = new Schema<IWebsite>(
 );
 
 WebsiteSchema.index({ slug: 1, status: 1 });
+
+if (models.Website && !models.Website.schema.path("sections.footer.socialLinks")) {
+  delete models.Website;
+}
 
 export const Website: Model<IWebsite> =
   models.Website || model<IWebsite>("Website", WebsiteSchema);
@@ -437,6 +476,7 @@ export interface IContactSubmission extends Document {
   message: string;
   ipAddress?: string;
   emailStatus: "SENT" | "SKIPPED" | "FAILED";
+  isRead: boolean;
   createdAt: Date;
 }
 
@@ -448,6 +488,7 @@ const ContactSubmissionSchema = new Schema<IContactSubmission>(
     message: { type: String, required: true, trim: true, maxlength: 4000 },
     ipAddress: { type: String, maxlength: 64 },
     emailStatus: { type: String, enum: ["SENT", "SKIPPED", "FAILED"], default: "SKIPPED" },
+    isRead: { type: Boolean, default: false },
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );

@@ -66,6 +66,7 @@ export async function updateWorkspaceWebsite(
         ...(website.sections.navbar ?? {}),
         ...(sec.navbar as Record<string, unknown>),
       } as typeof website.sections.navbar;
+      website.markModified("sections.navbar");
     }
     if (sec.hero) website.sections.hero = sec.hero as typeof website.sections.hero;
     if (sec.about) website.sections.about = sec.about as typeof website.sections.about;
@@ -80,6 +81,7 @@ export async function updateWorkspaceWebsite(
         ...(website.sections.footer ?? {}),
         ...(sec.footer as Record<string, unknown>),
       } as typeof website.sections.footer;
+      website.markModified("sections.footer");
     }
     if (sec.layoutTree && typeof sec.layoutTree === "object") {
       website.sections.layoutTree = sec.layoutTree as LayoutTree;
