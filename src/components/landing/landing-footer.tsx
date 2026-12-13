@@ -10,7 +10,8 @@ const quickLinks = [
     { label: "Preview", href: "/#preview" },
     { label: "Pricing", href: "/#pricing" },
     { label: "FAQ", href: "/#faq" },
-    { label: "Contact Sales", href: "/#faq" },
+    { label: "Contact", href: "/contact" },
+    { label: "Contact Sales", href: "/contact" },
 ];
 
 const products = [
@@ -128,10 +129,6 @@ export function LandingFooter() {
                             <div className="flex items-center gap-2 text-xs">
                                 <MapPin className="h-3.5 w-3.5 text-primary shrink-0" />
                                 <span>West Bengal, India - Remote</span>
-                            </div>
-                            <div className="flex items-center gap-2 text-xs">
-                                <Mail className="h-3.5 w-3.5 text-primary shrink-0" />
-                                <a href="mailto:support@startify.com" className="transition hover:text-primary">support@startify.com</a>
                             </div>
                         </div>
                     </div>

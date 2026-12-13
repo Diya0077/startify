@@ -61,7 +61,7 @@ export default function RefundPolicyPage() {
                         <section className="space-y-3">
                             <h2 className="text-xl font-bold tracking-tight text-foreground">3. Requesting a Refund</h2>
                             <p>
-                                To request a refund, contact our billing team at <a href="mailto:billing@startify.com" className="text-primary hover:underline">billing@startify.com</a> within 14 days of your purchase with your workspace ID and payment transaction receipt. Approved refunds will be processed back to your original payment method within 5–7 business days.
+                                To request a refund, contact our billing team through the contact form within 14 days of your purchase with your workspace ID and payment transaction receipt. Approved refunds will be processed back to your original payment method within 5–7 business days.
                             </p>
                         </section>
 

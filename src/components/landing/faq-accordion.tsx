@@ -68,11 +68,6 @@ export function FaqAccordion() {
     >
       {/* Centered Heading & Shiny Subtitle Badge */}
       <div className="mx-auto max-w-3xl text-center space-y-4">
-        <div className="inline-flex items-center rounded-full border border-primary/25 bg-white/80 px-3.5 py-1 text-xs font-semibold shadow-xs backdrop-blur dark:border-white/15 dark:bg-slate-900/80">
-          <AnimatedShinyText className="inline-flex items-center text-primary font-bold">
-            Frequently Asked Questions
-          </AnimatedShinyText>
-        </div>
         <h2 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
           Frequently Asked Questions
         </h2>

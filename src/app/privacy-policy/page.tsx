@@ -47,7 +47,7 @@ export default function PrivacyPolicyPage() {
                         <section className="space-y-3">
                             <h2 className="text-xl font-bold tracking-tight text-foreground">1. Introduction</h2>
                             <p>
-                                At <strong>Startify</strong> ("we", "our", or "us"), protecting your privacy and business data is paramount. This Privacy Policy details how we collect, use, store, and safeguard your personal information when you access or use the Startify Operating System and related services.
+                                At <strong>Startify</strong> (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;us&rdquo;), protecting your privacy and business data is paramount. This Privacy Policy details how we collect, use, store, and safeguard your personal information when you access or use the Startify Operating System and related services.
                             </p>
                         </section>
 

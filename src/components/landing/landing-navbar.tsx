@@ -8,8 +8,6 @@ import {
     BookOpen,
     Building2,
     Calendar,
-    DollarSign,
-    Eye,
     FileText,
     Globe,
     HelpCircle,
@@ -31,9 +29,9 @@ import { cn } from "@/lib/utils";
 const navLinks = [
     { label: "Features", href: "/#features", icon: Sparkles },
     { label: "Industries", href: "/#industries", icon: Building2 },
-    { label: "Preview", href: "/#preview", icon: Eye },
     { label: "Pricing", href: "/#pricing", icon: Tag },
     { label: "FAQ", href: "/#faq", icon: HelpCircle },
+    { label: "Contact", href: "/contact", icon: Search },
 ] as const;
 
 const solutions = [

@@ -1,17 +1,16 @@
 import type { ComponentType } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import {
     ArrowRight,
     BadgeCheck,
     CalendarClock,
-    Check,
     ChevronRight,
     CreditCard,
     HeartHandshake,
     House,
     LayoutGrid,
     LogIn,
-    MessageSquareQuote,
     Sparkles,
     UserRoundPlus,
     Users,
@@ -37,42 +36,42 @@ const industryCards = [
         description: "Lead capture, follow-up, and transformation-focused client journeys.",
         icon: WandSparkles,
         accent: "from-sky-500/18 via-blue-500/10 to-cyan-500/16 dark:from-sky-500/20 dark:via-blue-500/10 dark:to-cyan-500/18",
-        visual: "orbit",
+        imageUrl: "https://images.unsplash.com/photo-1580582932707-520aed937b7b?auto=format&fit=crop&w=900&q=80",
     },
     {
         title: "Clinics",
         description: "Appointments, reminders, and secure customer context in one place.",
         icon: HeartHandshake,
         accent: "from-emerald-500/18 via-teal-500/10 to-cyan-500/14 dark:from-emerald-500/20 dark:via-teal-500/10 dark:to-cyan-500/18",
-        visual: "pulse",
+        imageUrl: "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=900&q=80",
     },
     {
         title: "Salons",
         description: "Bookings, service menus, and repeat visits with smoother operations.",
         icon: BadgeCheck,
         accent: "from-fuchsia-500/18 via-violet-500/10 to-indigo-500/14 dark:from-fuchsia-500/20 dark:via-violet-500/10 dark:to-indigo-500/18",
-        visual: "bars",
+        imageUrl: "https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=900&q=80",
     },
     {
         title: "Agencies",
         description: "Pipeline visibility, delivery notes, and quick project handoffs.",
         icon: Users,
         accent: "from-orange-500/18 via-amber-500/10 to-yellow-500/14 dark:from-orange-500/20 dark:via-amber-500/10 dark:to-yellow-500/18",
-        visual: "nodes",
+        imageUrl: "https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=900&q=80",
     },
     {
         title: "Real Estate",
         description: "Lead movement, viewings, and deal tracking with a cleaner workspace.",
         icon: House,
         accent: "from-cyan-500/18 via-sky-500/10 to-indigo-500/14 dark:from-cyan-500/20 dark:via-sky-500/10 dark:to-indigo-500/18",
-        visual: "map",
+        imageUrl: "https://images.unsplash.com/photo-1560518883-ce09059eeffa?auto=format&fit=crop&w=900&q=80",
     },
     {
         title: "Studios",
         description: "Multi-service scheduling and client experience inside one system.",
         icon: CalendarClock,
         accent: "from-blue-500/18 via-violet-500/10 to-fuchsia-500/14 dark:from-blue-500/20 dark:via-violet-500/10 dark:to-fuchsia-500/18",
-        visual: "timeline",
+        imageUrl: "https://images.unsplash.com/photo-1554048612-b6a482bc67e5?auto=format&fit=crop&w=900&q=80",
     },
 ] as const;
 
@@ -99,12 +98,6 @@ const featureCards = [
     },
 ] as const;
 
-const testimonials = [
-    "Startify makes the product feel premium without making the workflow heavy.",
-    "The layout gives us room to scale modules without losing clarity.",
-    "It reads like a real SaaS, not a template wrapped in marketing copy.",
-] as const;
-
 export function SectionHeading({ eyebrow, title, description }: { eyebrow: string; title: string; description: string }) {
     return (
         <div className="mx-auto max-w-3xl text-center space-y-3">
@@ -119,110 +112,45 @@ export function SectionHeading({ eyebrow, title, description }: { eyebrow: strin
     );
 }
 
-type IndustryVisual = (typeof industryCards)[number]["visual"];
-
-function IndustryCard({ title, description, icon: Icon, accent, visual }: { title: string; description: string; icon: ComponentType<{ className?: string }>; accent: string; visual: IndustryVisual }) {
+function IndustryCard({ title, description, icon: Icon, accent, imageUrl }: { title: string; description: string; icon: ComponentType<{ className?: string }>; accent: string; imageUrl: string }) {
     return (
-        <Card className={cn("group relative overflow-hidden border border-border/70 bg-gradient-to-br from-white/90 via-background to-blue-50/30 dark:from-slate-900/90 dark:via-slate-950/90 dark:to-slate-900/80 shadow-md backdrop-blur-md transition-all duration-300 hover:-translate-y-2 hover:scale-[1.01] hover:border-primary/50 hover:shadow-[0_20px_50px_-15px_rgba(59,130,246,0.3)] dark:border-white/10 dark:hover:border-sky-500/50", accent)}>
-            <div className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 bg-[radial-gradient(circle_at_top_right,rgba(59,130,246,0.18),transparent_45%)]" />
-            <CardContent className="relative flex h-full flex-col gap-5 p-6">
+        <Card className={cn("group relative min-h-[280px] overflow-hidden border border-white/15 bg-slate-950 shadow-lg transition-all duration-300 hover:-translate-y-2 hover:border-sky-400/60 hover:shadow-[0_24px_50px_-15px_rgba(37,99,235,0.45)]", accent)}>
+            {/* Background Image with Hover Zoom & Clear Visibility */}
+            <Image
+                src={imageUrl}
+                alt={title}
+                fill
+                sizes="(max-width: 768px) 100vw, 33vw"
+                className="pointer-events-none object-cover opacity-75 transition-all duration-500 group-hover:scale-110 group-hover:opacity-90"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/60 to-slate-950/25 transition-opacity duration-300 group-hover:from-slate-950/95 group-hover:via-slate-950/50" />
+            <div className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.28),transparent_60%)]" />
+
+            <CardContent className="relative z-10 flex h-full flex-col gap-4 p-6">
                 <div className="flex items-start justify-between gap-3">
-                    <div className="rounded-2xl border border-border/80 bg-white/90 p-3 shadow-xs backdrop-blur transition-transform duration-300 group-hover:scale-110 dark:border-white/10 dark:bg-slate-900/90">
-                        <Icon className="h-5 w-5 text-primary dark:text-sky-400" />
+                    <div className="rounded-2xl border border-white/20 bg-white/15 p-3 shadow-sm backdrop-blur-md transition-transform duration-300 group-hover:scale-110 group-hover:bg-blue-500/30">
+                        <Icon className="h-5 w-5 text-white" />
                     </div>
-                    <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform duration-300 group-hover:translate-x-1.5 group-hover:text-primary" />
+                    <ChevronRight className="h-4 w-4 text-white/75 transition-transform duration-300 group-hover:translate-x-1.5 group-hover:text-sky-300" />
                 </div>
-                <div className="space-y-2">
-                    <h3 className="text-lg font-bold tracking-tight text-foreground">{title}</h3>
-                    <p className="text-sm leading-6 text-muted-foreground">{description}</p>
+                <div className="mt-2 space-y-1.5">
+                    <h3 className="text-lg font-bold tracking-tight text-white drop-shadow-xs">{title}</h3>
+                    <p className="text-sm leading-6 text-slate-200/95 drop-shadow-xs">{description}</p>
                 </div>
-                <IndustryVisual visual={visual} />
+                <div className="mt-auto pt-3">
+                    <Link
+                        href="/sign-up"
+                        className={cn(
+                            buttonVariants({ variant: "secondary", size: "sm" }),
+                            "rounded-full border border-white/25 bg-white/15 text-white backdrop-blur-md transition-all duration-300 hover:bg-blue-600 hover:border-blue-500 group-hover:bg-blue-600 group-hover:border-blue-400"
+                        )}
+                    >
+                        Get started
+                        <ArrowRight className="ml-1.5 h-3.5 w-3.5 transition-transform duration-300 group-hover:translate-x-0.5" />
+                    </Link>
+                </div>
             </CardContent>
         </Card>
-    );
-}
-
-function IndustryVisual({ visual }: { visual: IndustryVisual }) {
-    const baseClassName = "mt-auto h-16 w-full text-primary/80 transition-transform duration-300 group-hover:-translate-y-1 group-hover:scale-[1.02]";
-
-    if (visual === "bars") {
-        return (
-            <div className={baseClassName}>
-                <svg viewBox="0 0 240 64" fill="none" className="h-full w-full">
-                    <rect x="28" y="34" width="22" height="16" rx="11" fill="currentColor" fillOpacity="0.16" />
-                    <rect x="68" y="22" width="22" height="28" rx="11" fill="currentColor" fillOpacity="0.28" />
-                    <rect x="108" y="12" width="22" height="38" rx="11" fill="currentColor" fillOpacity="0.42" />
-                    <rect x="148" y="26" width="22" height="24" rx="11" fill="currentColor" fillOpacity="0.24" />
-                    <rect x="188" y="18" width="22" height="32" rx="11" fill="currentColor" fillOpacity="0.34" />
-                </svg>
-            </div>
-        );
-    }
-
-    if (visual === "nodes") {
-        return (
-            <div className={baseClassName}>
-                <svg viewBox="0 0 240 64" fill="none" className="h-full w-full">
-                    <path d="M24 38C52 18 84 18 108 31C133 44 160 46 214 22" stroke="currentColor" strokeOpacity="0.24" strokeWidth="2.5" strokeLinecap="round" />
-                    <circle cx="24" cy="38" r="7" fill="currentColor" fillOpacity="0.2" />
-                    <circle cx="86" cy="22" r="7" fill="currentColor" fillOpacity="0.28" />
-                    <circle cx="128" cy="34" r="7" fill="currentColor" fillOpacity="0.36" />
-                    <circle cx="214" cy="22" r="7" fill="currentColor" fillOpacity="0.48" />
-                </svg>
-            </div>
-        );
-    }
-
-    if (visual === "map") {
-        return (
-            <div className={baseClassName}>
-                <svg viewBox="0 0 240 64" fill="none" className="h-full w-full">
-                    <path d="M20 42C48 17 78 17 102 29C126 41 147 46 176 30C197 18 212 16 220 18" stroke="currentColor" strokeOpacity="0.24" strokeWidth="2.5" strokeLinecap="round" />
-                    <path d="M188 24C188 18.4772 192.477 14 198 14C203.523 14 208 18.4772 208 24C208 31.4 198 43 198 43C198 43 188 31.4 188 24Z" fill="currentColor" fillOpacity="0.18" />
-                    <circle cx="198" cy="24" r="4" fill="currentColor" fillOpacity="0.5" />
-                </svg>
-            </div>
-        );
-    }
-
-    if (visual === "timeline") {
-        return (
-            <div className={baseClassName}>
-                <svg viewBox="0 0 240 64" fill="none" className="h-full w-full">
-                    <path d="M24 35H216" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2.5" strokeLinecap="round" />
-                    <circle cx="56" cy="35" r="8" fill="currentColor" fillOpacity="0.18" />
-                    <circle cx="118" cy="35" r="8" fill="currentColor" fillOpacity="0.3" />
-                    <circle cx="180" cy="35" r="8" fill="currentColor" fillOpacity="0.44" />
-                    <path d="M56 35V20" stroke="currentColor" strokeOpacity="0.28" strokeWidth="2" strokeLinecap="round" />
-                    <path d="M118 35V24" stroke="currentColor" strokeOpacity="0.38" strokeWidth="2" strokeLinecap="round" />
-                    <path d="M180 35V16" stroke="currentColor" strokeOpacity="0.54" strokeWidth="2" strokeLinecap="round" />
-                </svg>
-            </div>
-        );
-    }
-
-    if (visual === "pulse") {
-        return (
-            <div className={baseClassName}>
-                <svg viewBox="0 0 240 64" fill="none" className="h-full w-full">
-                    <path d="M20 36C38 36 42 18 56 18C70 18 73 46 90 46C107 46 111 25 126 25C141 25 147 36 160 36C173 36 179 20 198 20C212 20 218 28 224 28" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.5" strokeLinecap="round" />
-                    <circle cx="56" cy="18" r="4" fill="currentColor" fillOpacity="0.2" />
-                    <circle cx="90" cy="46" r="4" fill="currentColor" fillOpacity="0.32" />
-                    <circle cx="126" cy="25" r="4" fill="currentColor" fillOpacity="0.42" />
-                    <circle cx="160" cy="36" r="4" fill="currentColor" fillOpacity="0.34" />
-                    <circle cx="198" cy="20" r="4" fill="currentColor" fillOpacity="0.48" />
-                </svg>
-            </div>
-        );
-    }
-
-    return (
-        <div className={baseClassName}>
-            <svg viewBox="0 0 240 64" fill="none" className="h-full w-full">
-                <path d="M8 44C34 18 52 18 72 32C94 48 112 49 136 28C159 8 178 8 232 34" stroke="currentColor" strokeOpacity="0.14" strokeWidth="2" />
-                <path d="M8 44C34 18 52 18 72 32C94 48 112 49 136 28C159 8 178 8 232 34" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" className="text-primary/85" />
-            </svg>
-        </div>
     );
 }
 
@@ -423,84 +351,55 @@ export function LandingPage() {
             {/* Pricing Section */}
             <LandingPricing />
 
-            {/* Shipped Preview Section with Dual Light/Dark Gradient & Shiny Badge */}
-            <section id="preview" className="mx-auto max-w-7xl px-4 py-20 scroll-mt-36 sm:px-6 lg:px-8">
-                <Card className="group overflow-hidden border border-border/80 bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 text-white shadow-[0_30px_100px_-30px_rgba(15,23,42,0.6)] dark:border-white/15 transition-all duration-500 hover:border-cyan-500/50 hover:shadow-[0_35px_120px_-30px_rgba(59,130,246,0.35)]">
-                    <CardContent className="grid gap-8 p-8 lg:grid-cols-[1.05fr_0.95fr] lg:p-12">
-                        {/* Left Side Info */}
-                        <div className="space-y-6 flex flex-col justify-between">
-                            <div className="space-y-5">
-                                {/* Shiny Badge for Shipped Preview */}
-                                <div className="inline-flex items-center rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-1 text-xs font-semibold backdrop-blur-xs">
-                                    <AnimatedShinyText className="inline-flex items-center text-cyan-400 font-bold">
-                                        Shipped preview
-                                    </AnimatedShinyText>
-                                </div>
-                                <h2 className="text-3xl font-extrabold tracking-tight text-white md:text-4xl lg:text-5xl leading-tight">
-                                    Premium dashboards should feel calm, fast, and trustworthy.
-                                </h2>
-                                <p className="max-w-xl text-base leading-7 text-slate-300">
-                                    The hero preview is framed inside a Safari mockup, while the rest of the section stays lightweight enough to work on smaller screens.
-                                </p>
-                            </div>
-
-                            {/* Tags */}
-                            <div className="flex flex-wrap gap-2.5 pt-4">
-                                {["Server Components", "Motion", "Responsive", "Accessible"].map((item) => (
-                                    <span key={item} className="rounded-full border border-slate-700/80 bg-slate-800/90 px-4 py-1.5 text-xs font-medium text-slate-200 transition-all duration-200 hover:border-cyan-400/40 hover:bg-slate-700">
-                                        {item}
-                                    </span>
-                                ))}
-                            </div>
-                        </div>
-
-                        {/* Right Side Testimonials Grid */}
-                        <div className="grid gap-4 sm:grid-cols-2 items-start">
-                            {testimonials.map((quote, idx) => (
-                                <Card
-                                    key={quote}
-                                    className={cn(
-                                        "group/quote border-slate-700/60 bg-slate-900/90 shadow-md backdrop-blur-md transition-all duration-300 hover:-translate-y-1.5 hover:scale-[1.02] hover:border-cyan-500/50 hover:shadow-2xl hover:shadow-cyan-500/10",
-                                        idx === 2 ? "sm:col-span-2" : ""
-                                    )}
-                                >
-                                    <CardContent className="p-6 space-y-4">
-                                        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400 ring-1 ring-cyan-500/30 transition-transform duration-300 group-hover/quote:scale-110">
-                                            <MessageSquareQuote className="h-4.5 w-4.5" />
-                                        </div>
-                                        <p className="text-sm leading-7 text-slate-200 font-medium">{quote}</p>
-                                    </CardContent>
-                                </Card>
-                            ))}
-                        </div>
-                    </CardContent>
-                </Card>
-            </section>
-
-
             {/* FAQ Section */}
             <FaqAccordion />
 
-
+            {/* Launch-ready CTA Banner with Unsplash Photo Backdrop */}
             <section className="mx-auto max-w-7xl px-4 pb-24 sm:px-6 lg:px-8">
-                <Card className="group overflow-hidden border border-border/70 bg-gradient-to-br from-white/90 via-background to-blue-50/30 dark:from-slate-900/90 dark:via-slate-950/90 dark:to-slate-900/80 shadow-xl backdrop-blur-xl dark:border-white/10 transition-all duration-300 hover:border-primary/50">
-                    <CardContent className="flex flex-col items-start justify-between gap-6 p-8 md:flex-row md:items-center md:p-10">
+                <Card className="group relative overflow-hidden border border-white/15 bg-slate-950 shadow-2xl transition-all duration-300 hover:border-sky-400/60 hover:shadow-[0_24px_60px_-15px_rgba(37,99,235,0.45)]">
+                    <Image
+                        src="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&fit=crop&w=1400&q=85"
+                        alt="Team building their business on Startify"
+                        fill
+                        sizes="(max-width: 1280px) 100vw, 1200px"
+                        className="pointer-events-none object-cover opacity-65 transition-all duration-500 group-hover:scale-105 group-hover:opacity-80"
+                    />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/80 to-slate-950/50" />
+                    <div className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.28),transparent_60%)]" />
+
+                    <CardContent className="relative z-10 flex flex-col items-start justify-between gap-6 p-8 md:flex-row md:items-center md:p-12">
                         <div className="max-w-2xl space-y-3">
-                            <div className="inline-flex items-center rounded-full border border-primary/20 bg-primary/10 px-3.5 py-1 text-xs font-semibold dark:border-white/15 dark:bg-slate-900/80">
-                                <AnimatedShinyText className="inline-flex items-center text-primary font-bold">
+                            <div className="inline-flex items-center rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-xs font-semibold backdrop-blur-md">
+                                <AnimatedShinyText className="inline-flex items-center font-bold text-sky-300">
                                     Launch-ready
                                 </AnimatedShinyText>
                             </div>
-                            <h2 className="text-3xl font-extrabold tracking-tight text-foreground md:text-4xl">Build the front office and back office together.</h2>
-                            <p className="text-muted-foreground md:text-lg">The same system can power the public website, the internal dashboard, and the customer experience without fragmenting the product model.</p>
+                            <h2 className="text-3xl font-extrabold tracking-tight text-white md:text-4xl drop-shadow-xs">
+                                Build the front office and back office together.
+                            </h2>
+                            <p className="text-slate-200 md:text-lg leading-relaxed">
+                                The same system can power the public website, the internal dashboard, and the customer experience without fragmenting the product model.
+                            </p>
                         </div>
 
-                        <div className="flex flex-col gap-3 sm:flex-row">
-                            <Link href="/sign-up" className={cn(buttonVariants({ size: "lg" }), "rounded-full shadow-md hover:shadow-xl hover:scale-[1.02] transition-all duration-300")}>
+                        <div className="flex flex-col gap-3 sm:flex-row shrink-0">
+                            <Link
+                                href="/sign-up"
+                                className={cn(
+                                    buttonVariants({ size: "lg" }),
+                                    "rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-500 hover:shadow-xl hover:scale-[1.02] transition-all duration-300"
+                                )}
+                            >
                                 <UserRoundPlus className="mr-2 h-4 w-4" />
                                 Create account
                             </Link>
-                            <Link href="/sign-in" className={cn(buttonVariants({ variant: "outline", size: "lg" }), "rounded-full hover:scale-[1.02] transition-all duration-300")}>
+                            <Link
+                                href="/sign-in"
+                                className={cn(
+                                    buttonVariants({ variant: "outline", size: "lg" }),
+                                    "rounded-full border-white/30 bg-white/10 text-white backdrop-blur-md hover:bg-white/20 hover:text-white hover:scale-[1.02] transition-all duration-300"
+                                )}
+                            >
                                 <LogIn className="mr-2 h-4 w-4" />
                                 Sign in
                             </Link>
