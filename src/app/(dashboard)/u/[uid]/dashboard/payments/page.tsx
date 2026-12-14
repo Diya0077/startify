@@ -15,6 +15,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { WebsitePaymentsPanel } from "@/components/website-builder/website-payments-panel";
 
 interface PaymentRow {
   id: string;
@@ -62,28 +64,41 @@ export default function PaymentsPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Payments Ledger</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Payments & Checkout</h1>
           <p className="text-sm text-muted-foreground">
-            Customer invoice collections separated cleanly from Startify SaaS subscription charges.
+            Manage website payment methods (UPI ID, QR Code, Razorpay) and view your transactions ledger.
           </p>
         </div>
-
-        <Select
-          value={flowFilter || "ALL"}
-          onValueChange={(v) =>
-            setFlowFilter(!v || v === "ALL" ? "" : (v as "BUSINESS_CUSTOMER" | "SAAS_SUBSCRIPTION"))
-          }
-        >
-          <SelectTrigger className="w-60">
-            <SelectValue placeholder="All Payment Flows" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ALL">All Payment Flows</SelectItem>
-            <SelectItem value="BUSINESS_CUSTOMER">Customer Invoice Payments</SelectItem>
-            <SelectItem value="SAAS_SUBSCRIPTION">Startify SaaS Billing</SelectItem>
-          </SelectContent>
-        </Select>
       </div>
+
+      <Tabs defaultValue="website-payments" className="w-full">
+        <TabsList>
+          <TabsTrigger value="website-payments">Website Payment Methods (UPI / QR / Razorpay)</TabsTrigger>
+          <TabsTrigger value="ledger">Transactions Ledger</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="website-payments" className="mt-4">
+          <WebsitePaymentsPanel />
+        </TabsContent>
+
+        <TabsContent value="ledger" className="mt-4 space-y-4">
+          <div className="flex justify-end">
+            <Select
+              value={flowFilter || "ALL"}
+              onValueChange={(v) =>
+                setFlowFilter(!v || v === "ALL" ? "" : (v as "BUSINESS_CUSTOMER" | "SAAS_SUBSCRIPTION"))
+              }
+            >
+              <SelectTrigger className="w-60">
+                <SelectValue placeholder="All Payment Flows" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All Payment Flows</SelectItem>
+                <SelectItem value="BUSINESS_CUSTOMER">Customer Invoice Payments</SelectItem>
+                <SelectItem value="SAAS_SUBSCRIPTION">Startify SaaS Billing</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
       <Card className="border-border/70">
         <CardHeader>
@@ -148,6 +163,8 @@ export default function PaymentsPage() {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

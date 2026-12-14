@@ -5,6 +5,8 @@ import { isDatabaseConfigured } from "@/server/db/mongoose";
 import { getPublicCustomPageBySlug } from "@/server/services/website.service";
 import { CustomPageRenderer } from "@/components/site/custom-page-renderer";
 
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata({
   params,
 }: {

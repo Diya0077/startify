@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     const { status } = publishSchema.parse(body);
 
     const website = await setWebsitePublicationStatus(ctx.businessId, ctx.userId, status);
-    revalidatePath(`/site/${website.slug}`);
+    revalidatePath(`/site/${website.slug}`, "layout");
     return ok({ website }, 200, requestId);
   } catch (error) {
     return handleApiError(error, "/api/website/publish", requestId);

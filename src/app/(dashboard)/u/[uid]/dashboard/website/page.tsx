@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import toast from "react-hot-toast";
@@ -29,8 +29,11 @@ import {
   Columns2,
   Columns3,
   Copy,
+  CreditCard,
   ExternalLink,
   FilePlus2,
+  Globe,
+  GraduationCap,
   Heading as HeadingIcon,
   HelpCircle,
   Image as ImageIcon,
@@ -40,6 +43,7 @@ import {
   Link2,
   Loader2,
   MapPin,
+  MessageSquare,
   MessageSquareQuote,
   Minus,
   Monitor,
@@ -47,6 +51,7 @@ import {
   MousePointerClick,
   Palette,
   Plus,
+  Redo2,
   Rocket,
   Rows2,
   Save,
@@ -57,6 +62,10 @@ import {
   Tablet,
   Trash2,
   Type,
+  Undo2,
+  Video,
+  CalendarCheck,
+  BadgeDollarSign,
 } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api-client";
 import {
@@ -82,12 +91,23 @@ import { MediaUploader } from "@/components/media/media-uploader";
 import {
   StorefrontRenderer,
   type NavbarConfig,
+  type StorefrontCourseItem,
   type StorefrontServiceItem,
 } from "@/components/site/storefront-renderer";
 import { ColorPickerField } from "@/components/website-builder/color-picker-field";
 import { SortableLinkList } from "@/components/website-builder/sortable-link-list";
+import { CustomDomainsPanel } from "@/components/website-builder/custom-domains-panel";
+import { WebsiteReviewsPanel } from "@/components/website-builder/website-reviews-panel";
+import { WebsitePaymentsPanel } from "@/components/website-builder/website-payments-panel";
+import { AiWebsiteBuilderDialog } from "@/components/website-builder/ai-website-builder-dialog";
+import {
+  SOCIAL_PLATFORM_OPTIONS,
+  SocialBrandIcon,
+  type SocialPlatformId,
+} from "@/components/site/social-brand-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -135,6 +155,7 @@ interface WebsiteDoc {
       copyrightText?: string;
       links: Array<{ id: string; label: string; href: string }>;
       images: Array<{ url: string; caption?: string }>;
+      socialLinks?: Array<{ id: string; platform: SocialPlatformId; url: string }>;
     };
     layoutTree?: LayoutTree;
     gallery: Array<{ url: string; caption?: string }>;
@@ -201,12 +222,18 @@ const PALETTE_TILES: PaletteTileDef[] = [
   { key: "widget:image", label: "Image", hint: "Unsplash / ImageKit", group: "basic", icon: ImageIcon },
   { key: "widget:button", label: "Button", hint: "Action CTA button", group: "basic", icon: Square },
   { key: "widget:cta", label: "CTA Banner", hint: "Full accent banner", group: "basic", icon: Sparkles },
+  { key: "widget:video", label: "Video Embed", hint: "YouTube / MP4 embed", group: "basic", icon: Video },
   { key: "widget:divider", label: "Divider", hint: "Hairline separator", group: "basic", icon: Minus },
+  { key: "widget:spacer", label: "Spacer", hint: "Vertical spacing", group: "basic", icon: Rows2 },
   // Dynamic Business Sections
   { key: "widget:hero", label: "Hero Section", hint: "Banner + media", group: "business", icon: LayoutTemplate },
   { key: "widget:services", label: "Programs Grid", hint: "Catalog & plans", group: "business", icon: LayoutGrid },
+  { key: "widget:courses", label: "Courses (LMS)", hint: "LMS courses & sign-up", group: "business", icon: GraduationCap },
+  { key: "widget:pricing", label: "Pricing Table", hint: "Plans & tiers", group: "business", icon: BadgeDollarSign },
+  { key: "widget:booking", label: "Booking Block", hint: "Appointment CTA", group: "business", icon: CalendarCheck },
+  { key: "widget:payment", label: "Payment Box", hint: "UPI / QR / Razorpay", group: "business", icon: CreditCard },
   { key: "widget:gallery", label: "Photo Gallery", hint: "Showcase photos", group: "business", icon: ImageIcon },
-  { key: "widget:testimonials", label: "Testimonials", hint: "Client reviews", group: "business", icon: MessageSquareQuote },
+  { key: "widget:testimonials", label: "Reviews", hint: "Client testimonials", group: "business", icon: MessageSquareQuote },
   { key: "widget:faqs", label: "FAQ Accordion", hint: "Expandable Q&A", group: "business", icon: HelpCircle },
   { key: "widget:contact", label: "Map & Contact", hint: "Map + CRM form", group: "business", icon: MapPin },
 ];
@@ -340,10 +367,18 @@ function createNodeFromPaletteKey(
     hero: "Hero Banner",
     about: "About Business",
     services: "Programs & Services Grid",
+    courses: "Courses Catalog (LMS)",
     gallery: "Photo Gallery",
     testimonials: "Client Reviews",
     faqs: "FAQs Accordion",
     contact: "Map & Contact Form",
+    video: "Video Embed",
+    pricing: "Pricing Table",
+    booking: "Booking Section",
+    payment: "Payment Section",
+    social: "Social Links",
+    navbar: "Navigation Bar",
+    footer: "Footer",
   };
 
   const defaults: Partial<Record<ElementorWidgetType, WidgetSettings>> = {
@@ -364,6 +399,15 @@ function createNodeFromPaletteKey(
       borderRadius: "2xl",
     },
     spacer: { height: 32 },
+    video: { heading: "Watch Overview", videoUrl: "" },
+    pricing: { heading: "Choose Your Plan" },
+    courses: {
+      heading: "Featured Courses & Cohorts",
+      subheadline: "Learn step-by-step with video modules, downloadable resources, and Startify student access.",
+    },
+    booking: { heading: "Book an Appointment", buttonText: "Schedule Now", buttonHref: "#services" },
+    payment: { heading: "Pay Online", paymentAmount: 499, paymentDescription: "Pay securely via UPI, QR Code, or Razorpay." },
+    social: { socialLinks: [{ platform: "Instagram", url: "https://instagram.com" }, { platform: "YouTube", url: "https://youtube.com" }] },
   };
 
   const rootNode: WidgetNode = {
@@ -395,6 +439,7 @@ export default function WebsiteBuilderPage() {
     currency: "INR",
   });
   const [services, setServices] = useState<StorefrontServiceItem[]>([]);
+  const [courses, setCourses] = useState<StorefrontCourseItem[]>([]);
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [activeTab, setActiveTab] = useState<"elements" | "layers" | "inspect" | "templates" | "theme">("elements");
   const [selectedBlock, setSelectedBlock] = useState<string>("root");
@@ -407,16 +452,34 @@ export default function WebsiteBuilderPage() {
   const [newPageSlug, setNewPageSlug] = useState("");
   const [linkPageInNavbar, setLinkPageInNavbar] = useState(true);
 
+  const [domainsOpen, setDomainsOpen] = useState(false);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
+  const [paymentsOpen, setPaymentsOpen] = useState(false);
+  const [aiBuilderOpen, setAiBuilderOpen] = useState(false);
+  const [autosaveStatus, setAutosaveStatus] = useState<"saved" | "saving" | "unsaved">("saved");
+  const [deletePageTarget, setDeletePageTarget] = useState<CustomPageDoc | null>(null);
+  const [deletingPage, setDeletingPage] = useState(false);
+
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const undoStackRef = useRef<LayoutTree[]>([]);
+  const redoStackRef = useRef<LayoutTree[]>([]);
+  const hasHydratedRef = useRef(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const loadWebsite = useCallback(async () => {
     await Promise.resolve();
     setLoading(true);
     try {
-      const [siteRes, pagesRes, svcRes, bizRes] = await Promise.all([
+      const [siteRes, pagesRes, svcRes, coursesRes, bizRes] = await Promise.all([
         apiFetch<{ website: WebsiteDoc }>("/api/website"),
         apiFetch<{ pages: CustomPageDoc[] }>("/api/website/pages"),
         apiFetch<{ items: StorefrontServiceItem[] }>("/api/services"),
+        apiFetch<{ courses: Array<StorefrontCourseItem & { status?: string }> }>("/api/lms/courses").catch(
+          () => ({ courses: [] })
+        ),
         apiFetch<{ business: { industry: string; currency: string } }>("/api/business"),
       ]);
       const w = siteRes.website;
@@ -444,6 +507,7 @@ export default function WebsiteBuilderPage() {
       setSite(w);
       setCustomPages(pagesRes.pages);
       setServices(svcRes.items);
+      setCourses((coursesRes.courses ?? []).filter((c) => !c.status || c.status === "PUBLISHED"));
       setBusinessMeta({
         industry: bizRes.business?.industry ?? "SALON",
         currency: bizRes.business?.currency ?? "INR",
@@ -477,35 +541,167 @@ export default function WebsiteBuilderPage() {
     return buildDefaultLayoutTree(site?.sections);
   }, [activeCustomPage, site]);
 
+  const applyTreeWithoutHistory = useCallback(
+    (nextTree: LayoutTree) => {
+      if (!site) return;
+      setAutosaveStatus("unsaved");
+      if (activeCustomPage) {
+        setCustomPages((prev) =>
+          prev.map((p) =>
+            p.id === activeCustomPage.id
+              ? {
+                  ...p,
+                  blocks: [
+                    {
+                      type: "heading",
+                      heading: p.title,
+                      data: { blockId: "tree-root", layoutTree: nextTree },
+                    },
+                  ],
+                }
+              : p
+          )
+        );
+        return;
+      }
+      setSite((prev) =>
+        prev
+          ? {
+              ...prev,
+              sections: {
+                ...prev.sections,
+                layoutTree: nextTree,
+              },
+            }
+          : prev
+      );
+    },
+    [activeCustomPage, site]
+  );
+
   function updateTree(nextTree: LayoutTree) {
     if (!site) return;
-    if (activeCustomPage) {
-      setCustomPages((prev) =>
-        prev.map((p) =>
-          p.id === activeCustomPage.id
-            ? {
-                ...p,
-                blocks: [
-                  {
-                    type: "heading",
-                    heading: p.title,
-                    data: { blockId: "tree-root", layoutTree: nextTree },
-                  },
-                ],
-              }
-            : p
-        )
-      );
+    const currentTree = getTree();
+    undoStackRef.current = [...undoStackRef.current.slice(-39), currentTree];
+    redoStackRef.current = [];
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(false);
+    applyTreeWithoutHistory(nextTree);
+  }
+
+  const handleUndo = useCallback(() => {
+    const prevTree = undoStackRef.current.pop();
+    if (!prevTree) return;
+    redoStackRef.current = [getTree(), ...redoStackRef.current.slice(0, 39)];
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(redoStackRef.current.length > 0);
+    applyTreeWithoutHistory(prevTree);
+  }, [applyTreeWithoutHistory, getTree]);
+
+  const handleRedo = useCallback(() => {
+    const nextTree = redoStackRef.current.shift();
+    if (!nextTree) return;
+    undoStackRef.current = [...undoStackRef.current.slice(-39), getTree()];
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(redoStackRef.current.length > 0);
+    applyTreeWithoutHistory(nextTree);
+  }, [applyTreeWithoutHistory, getTree]);
+
+  const handleInlineUpdateWidget = useCallback(
+    (nodeId: string, patch: Partial<WidgetSettings>) => {
+      const tree = getTree();
+      const target = tree.nodes[nodeId];
+      if (!target || target.kind !== "widget") return;
+      const nextTree: LayoutTree = {
+        ...tree,
+        nodes: {
+          ...tree.nodes,
+          [nodeId]: {
+            ...target,
+            settings: { ...target.settings, ...patch },
+          },
+        },
+      };
+      undoStackRef.current = [...undoStackRef.current.slice(-39), tree];
+      redoStackRef.current = [];
+      setCanUndo(undoStackRef.current.length > 0);
+      setCanRedo(false);
+      applyTreeWithoutHistory(nextTree);
+    },
+    [applyTreeWithoutHistory, getTree]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  useEffect(() => {
+    if (!site) return;
+    if (!hasHydratedRef.current) {
+      hasHydratedRef.current = true;
       return;
     }
-    setSite({
-      ...site,
-      sections: {
-        ...site.sections,
-        layoutTree: nextTree,
-      },
-    });
-  }
+    if (autosaveStatus !== "unsaved") return;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = setTimeout(async () => {
+      setAutosaveStatus("saving");
+      try {
+        await apiFetch("/api/website", {
+          method: "PATCH",
+          body: JSON.stringify({
+            slug: site.slug,
+            templateId: site.templateId,
+            theme: site.theme,
+            branding: site.branding,
+            sections: site.sections,
+            seo: site.seo,
+          }),
+        });
+        if (activeCustomPage) {
+          const pageTree = getLayoutTreeForCustomPage(activeCustomPage);
+          await apiFetch(`/api/website/pages/${activeCustomPage.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              title: activeCustomPage.title,
+              slug: activeCustomPage.slug,
+              isPublished: activeCustomPage.isPublished,
+              blocks: [
+                {
+                  id: "tree-root",
+                  type: "heading",
+                  heading: activeCustomPage.title,
+                  data: { blockId: "tree-root", layoutTree: pageTree },
+                },
+              ],
+            }),
+          });
+        }
+        setAutosaveStatus("saved");
+      } catch {
+        setAutosaveStatus("unsaved");
+      }
+    }, 1500);
+    return () => {
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    };
+  }, [site, customPages, activeCustomPage, autosaveStatus]);
 
   function handleCanvasSelectBlock(blockId: string) {
     setSelectedBlock(blockId);
@@ -596,10 +792,95 @@ export default function WebsiteBuilderPage() {
       | { kind?: string; paletteKey?: string; nodeId?: string }
       | undefined;
     const overData = over.data.current as
-      | { kind?: string; containerId?: string; index?: number }
+      | { kind?: string; containerId?: string; index?: number; nodeId?: string }
       | undefined;
 
-    if (!overData || overData.kind !== "slot" || !overData.containerId) {
+    if (!overData) return;
+
+    // Dropping a Button widget onto the Header adds a custom header button
+    if (overData.kind === "navbar" && activeData?.kind === "palette" && activeData.paletteKey === "widget:button") {
+      const currentButtons = navbar.buttons
+        ? navbar.buttons
+        : navbar.showCta !== false && navbar.ctaLabel?.trim()
+          ? [{ id: "cta-primary", label: navbar.ctaLabel, href: navbar.ctaHref || "#contact", variant: "solid" as const }]
+          : [];
+      updateNavbar({
+        showCta: true,
+        buttons: [
+          ...currentButtons,
+          {
+            id: `hdr-${currentButtons.length + 1}-${Date.now().toString(36)}`,
+            label: currentButtons.length === 0 ? "Book Now" : "New Button",
+            href: "#contact",
+            variant: currentButtons.length % 2 === 1 ? "outline" : "solid",
+          },
+        ],
+      });
+      setSelectedBlock("navbar");
+      toast.success("Added button to header");
+      return;
+    }
+
+    // Dropping onto a Widget (e.g. dropping Button onto Hero or Button to place side-by-side)
+    if (overData.kind === "widget" && overData.nodeId && activeData?.kind === "palette" && activeData.paletteKey) {
+      const tree = getTree();
+      const targetNode = tree.nodes[overData.nodeId];
+      if (
+        targetNode?.kind === "widget" &&
+        activeData.paletteKey === "widget:button" &&
+        (targetNode.widgetType === "button" || targetNode.widgetType === "hero")
+      ) {
+        const existing = targetNode.settings.buttons
+          ? targetNode.settings.buttons
+          : targetNode.widgetType === "hero"
+            ? [
+                {
+                  id: "hero-primary",
+                  text: targetNode.settings.buttonText || site?.sections.hero.ctaText || "Book Session",
+                  href: targetNode.settings.buttonHref || "#contact",
+                  variant: "solid" as const,
+                },
+                ...(site?.sections.showServices
+                  ? [{ id: "hero-secondary", text: "Explore Services", href: "#services", variant: "outline" as const }]
+                  : []),
+              ]
+            : [
+                {
+                  id: "btn-1",
+                  text: targetNode.settings.buttonText || "Get Started",
+                  href: targetNode.settings.buttonHref || "#contact",
+                  variant: targetNode.settings.buttonVariant || ("solid" as const),
+                  fullWidth: targetNode.settings.buttonWidth === "full",
+                },
+              ];
+
+        handleInlineUpdateWidget(targetNode.id, {
+          buttons: [
+            ...existing,
+            {
+              id: `btn-${existing.length + 1}-${Date.now().toString(36)}`,
+              text: `Button ${existing.length + 1}`,
+              href: "#contact",
+              variant: existing.length % 2 === 1 ? "outline" : "solid",
+              fullWidth: false,
+            },
+          ],
+        });
+        setSelectedBlock(targetNode.id);
+        toast.success("Added button side-by-side");
+        return;
+      }
+
+      const parentId = findParentContainerId(tree, overData.nodeId);
+      if (parentId) {
+        const parent = tree.nodes[parentId] as ContainerNode;
+        const idx = parent.children.indexOf(overData.nodeId);
+        insertPaletteItemAt(activeData.paletteKey, parentId, idx + 1);
+      }
+      return;
+    }
+
+    if (overData.kind !== "slot" || !overData.containerId) {
       return;
     }
 
@@ -625,70 +906,70 @@ export default function WebsiteBuilderPage() {
     }
   }
 
-  function handleApplyTemplate(tpl: WebsiteTemplatePreset) {
-    if (!site) return;
-    const defaultTree = buildDefaultLayoutTree({
-      sectionOrder: ["hero", "about", "services", "gallery", "testimonials", "faqs", "contact"],
-      showServices: true,
-      showGallery: true,
-      showTestimonials: true,
-      showFaqs: true,
-      showContactForm: true,
-    });
-
-    setSite({
-      ...site,
-      templateId: tpl.id,
-      theme: {
-        primaryColor: tpl.primaryColor,
-        mode: tpl.mode,
-        fontStyle: tpl.fontStyle,
-      },
-      sections: {
-        ...site.sections,
-        navbar: {
-          ...(site.sections.navbar ?? DEFAULT_NAVBAR),
-          ctaLabel: tpl.ctaLabel,
-          links: tpl.navbarLinks.map((lnk) => ({
-            ...lnk,
-            href: resolveStorefrontHref(lnk.href, site.slug),
-          })),
-          showThemeToggle: true,
-        },
-        hero: {
-          headline: tpl.heroHeadline,
-          subheadline: tpl.heroSubheadline,
-          ctaText: tpl.heroCtaText,
-          heroImageUrl: tpl.heroImageUrl,
-        },
-        about: {
-          title: tpl.aboutTitle,
-          body: tpl.aboutBody,
-        },
-        testimonials: tpl.testimonials,
-        faqs: tpl.faqs,
-        showServices: true,
-        showPricing: true,
-        showTestimonials: true,
-        showFaqs: true,
-        showContactForm: true,
-        layoutTree: defaultTree,
-      },
-    });
-    setActivePageId("HOME");
-    setActiveTab("layers");
-    setSelectedBlock("widget-hero");
-    toast.success(`Applied "${tpl.name}" template! Click Save to keep changes.`);
-  }
-
-  async function handleSaveAll(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleApplyTemplate(tpl: WebsiteTemplatePreset) {
     if (!site) return;
     setSaving(true);
     try {
+      const res = await apiFetch<{
+        website: WebsiteDoc;
+        pages: CustomPageDoc[];
+        services?: StorefrontServiceItem[];
+        courses?: StorefrontCourseItem[];
+      }>("/api/website/apply-template", {
+        method: "POST",
+        body: JSON.stringify({ templateId: tpl.id }),
+      });
+
+      const applied = res.website;
+      if (!applied.sections.layoutTree || !applied.sections.layoutTree.rootId) {
+        applied.sections.layoutTree = buildDefaultLayoutTree(applied.sections);
+      }
+
+      setSite(applied);
+      setCustomPages(res.pages ?? []);
+      if (res.services) {
+        setServices(res.services);
+      }
+      if (res.courses) {
+        setCourses(res.courses);
+      }
+      setActivePageId("HOME");
+      setActiveTab("layers");
+      setSelectedBlock("widget-hero");
+      setAutosaveStatus("saved");
+      toast.success(
+        tpl.sampleCourses?.length
+          ? `Applied "${tpl.name}" with About/Terms/Privacy pages & ${tpl.sampleCourses.length} LMS sample courses!`
+          : `Applied "${tpl.name}" template with standardized About/Terms/Privacy pages!`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to apply template");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveAll(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!site) return;
+    setSaving(true);
+    try {
+      const siteRes = await apiFetch<{ website: WebsiteDoc }>("/api/website", {
+        method: "PATCH",
+        body: JSON.stringify({
+          slug: site.slug,
+          templateId: site.templateId,
+          theme: site.theme,
+          branding: site.branding,
+          sections: site.sections,
+          seo: site.seo,
+        }),
+      });
+      setSite(siteRes.website);
+
       if (activeCustomPage) {
         const pageTree = getLayoutTreeForCustomPage(activeCustomPage);
-        const res = await apiFetch<{ page: CustomPageDoc }>(`/api/website/pages/${activeCustomPage.id}`, {
+        const pageRes = await apiFetch<{ page: CustomPageDoc }>(`/api/website/pages/${activeCustomPage.id}`, {
           method: "PATCH",
           body: JSON.stringify({
             title: activeCustomPage.title,
@@ -704,21 +985,11 @@ export default function WebsiteBuilderPage() {
             ],
           }),
         });
-        setCustomPages((prev) => prev.map((p) => (p.id === res.page.id ? res.page : p)));
-        toast.success(`Saved page "${res.page.title}"`);
+        setCustomPages((prev) => prev.map((p) => (p.id === pageRes.page.id ? pageRes.page : p)));
+        setAutosaveStatus("saved");
+        toast.success(`Saved website & page "${pageRes.page.title}"`);
       } else {
-        const res = await apiFetch<{ website: WebsiteDoc }>("/api/website", {
-          method: "PATCH",
-          body: JSON.stringify({
-            slug: site.slug,
-            templateId: site.templateId,
-            theme: site.theme,
-            branding: site.branding,
-            sections: site.sections,
-            seo: site.seo,
-          }),
-        });
-        setSite(res.website);
+        setAutosaveStatus("saved");
         toast.success("Website layout & changes saved");
       }
     } catch (err) {
@@ -793,15 +1064,23 @@ export default function WebsiteBuilderPage() {
     }
   }
 
-  async function handleDeleteCustomPage(page: CustomPageDoc) {
-    if (!window.confirm(`Delete page "${page.title}"?`)) return;
+  function handleDeleteCustomPage(page: CustomPageDoc) {
+    setDeletePageTarget(page);
+  }
+
+  async function confirmDeleteCustomPage() {
+    if (!deletePageTarget) return;
+    setDeletingPage(true);
     try {
-      await apiFetch(`/api/website/pages/${page.id}`, { method: "DELETE" });
-      setCustomPages((prev) => prev.filter((p) => p.id !== page.id));
-      if (activePageId === page.id) setActivePageId("HOME");
+      await apiFetch(`/api/website/pages/${deletePageTarget.id}`, { method: "DELETE" });
+      setCustomPages((prev) => prev.filter((p) => p.id !== deletePageTarget.id));
+      if (activePageId === deletePageTarget.id) setActivePageId("HOME");
+      setDeletePageTarget(null);
       toast.success("Page deleted");
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Delete failed");
+    } finally {
+      setDeletingPage(false);
     }
   }
 
@@ -810,6 +1089,40 @@ export default function WebsiteBuilderPage() {
     const nextStatus = site.status === "PUBLISHED" ? "DRAFT" : "PUBLISHED";
     setSaving(true);
     try {
+      if (nextStatus === "PUBLISHED") {
+        await apiFetch("/api/website", {
+          method: "PATCH",
+          body: JSON.stringify({
+            slug: site.slug,
+            templateId: site.templateId,
+            theme: site.theme,
+            branding: site.branding,
+            sections: site.sections,
+            seo: site.seo,
+          }),
+        });
+        if (activeCustomPage) {
+          const pageTree = getLayoutTreeForCustomPage(activeCustomPage);
+          await apiFetch(`/api/website/pages/${activeCustomPage.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              title: activeCustomPage.title,
+              slug: activeCustomPage.slug,
+              isPublished: activeCustomPage.isPublished,
+              blocks: [
+                {
+                  id: "tree-root",
+                  type: "heading",
+                  heading: activeCustomPage.title,
+                  data: { blockId: "tree-root", layoutTree: pageTree },
+                },
+              ],
+            }),
+          });
+        }
+        setAutosaveStatus("saved");
+      }
+
       const res = await apiFetch<{ website: WebsiteDoc }>("/api/website/publish", {
         method: "POST",
         body: JSON.stringify({ status: nextStatus }),
@@ -836,6 +1149,7 @@ export default function WebsiteBuilderPage() {
 
   function updateNavbar(patch: Partial<NavbarConfig>) {
     if (!site) return;
+    setAutosaveStatus("unsaved");
     setSite({
       ...site,
       sections: {
@@ -951,129 +1265,150 @@ export default function WebsiteBuilderPage() {
 
   return (
     <div className="space-y-4">
-      <form onSubmit={handleSaveAll} className="space-y-4">
+      <div className="space-y-4">
         {/* Clean Elementor Top Studio Bar */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-border/70 bg-card/90 px-4 py-3 shadow-2xs xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-bold tracking-tight sm:text-lg">Elementor Studio</h1>
-              <Badge variant={site.status === "PUBLISHED" ? "default" : "secondary"} className="text-[10px]">
-                {site.status}
-              </Badge>
+        <div className="flex flex-col gap-2.5 rounded-2xl border border-border/70 bg-card px-4 py-2.5 shadow-sm">
+          {/* Row 1: Studio Brand, Page Selector & Primary Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <LayoutTemplate className="h-4 w-4" />
+                </span>
+                <h1 className="text-sm font-extrabold tracking-tight sm:text-base">Elementor Studio</h1>
+                <Badge variant={site.status === "PUBLISHED" ? "default" : "secondary"} className="text-[10px]">
+                  {site.status}
+                </Badge>
+              </div>
+
+              <div className="hidden h-5 w-px bg-border/70 sm:block" />
+
+              <div className="flex items-center gap-1.5">
+                <Select
+                  value={activePageId}
+                  onValueChange={(v) => {
+                    if (v) {
+                      setActivePageId(v);
+                      setSelectedBlock("root");
+                    }
+                  }}
+                >
+                  <SelectTrigger className="h-8 min-w-[155px] rounded-lg text-xs font-semibold">
+                    <SelectValue>
+                      {activeCustomPage ? activeCustomPage.title : "Home Page"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="HOME">Home Page (/site/{site.slug})</SelectItem>
+                    {customPages.map((pg) => (
+                      <SelectItem key={pg.id} value={pg.id}>
+                        {pg.title} (/{pg.slug})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setNewPageOpen(true)}
+                  className="h-8 rounded-lg px-2.5"
+                >
+                  <FilePlus2 className="mr-1 h-3.5 w-3.5" /> New Page
+                </Button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <Select
-                value={activePageId}
-                onValueChange={(v) => {
-                  if (v) {
-                    setActivePageId(v);
-                    setSelectedBlock("root");
-                  }
-                }}
-              >
-                <SelectTrigger className="h-8 min-w-[165px] rounded-lg text-xs font-semibold">
-                  <SelectValue>
-                    {activeCustomPage ? activeCustomPage.title : "Home Page"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="HOME">Home Page (/site/{site.slug})</SelectItem>
-                  {customPages.map((pg) => (
-                    <SelectItem key={pg.id} value={pg.id}>
-                      {pg.title} (/{pg.slug})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                type="button"
-                size="xs"
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/30 p-0.5">
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={!canUndo}
+                  onClick={handleUndo}
+                  title="Undo (Ctrl+Z)"
+                  className="h-7 w-7 rounded-md"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={!canRedo}
+                  onClick={handleRedo}
+                  title="Redo (Ctrl+Y)"
+                  className="h-7 w-7 rounded-md"
+                >
+                  <Redo2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+
+              <Badge
                 variant="outline"
-                onClick={() => setNewPageOpen(true)}
-                className="h-8 rounded-lg px-2.5"
+                className="h-7 px-2.5 text-[10px] font-medium text-muted-foreground"
               >
-                <FilePlus2 className="mr-1 h-3.5 w-3.5" /> New Page
-              </Button>
-            </div>
-          </div>
+                {autosaveStatus === "saving"
+                  ? "Autosaving..."
+                  : autosaveStatus === "unsaved"
+                    ? "Unsaved"
+                    : "Saved"}
+              </Badge>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center rounded-lg border border-border/80 bg-muted/30 p-0.5">
-              <Button
-                type="button"
-                size="xs"
-                variant={activeTab === "layers" ? "default" : "ghost"}
-                onClick={() => setActiveTab("layers")}
-                className="h-7 rounded-md px-2.5"
-              >
-                <Layers className="mr-1 h-3.5 w-3.5" /> Layers
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant={activeTab === "templates" ? "default" : "ghost"}
-                onClick={() => setActiveTab("templates")}
-                className="h-7 rounded-md px-2.5"
-              >
-                <LayoutTemplate className="mr-1 h-3.5 w-3.5" /> Templates
-              </Button>
-            </div>
+              <div className="hidden items-center rounded-lg border border-border/70 bg-muted/30 p-0.5 md:inline-flex">
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant={viewport === "desktop" ? "default" : "ghost"}
+                  onClick={() => setViewport("desktop")}
+                  title="Desktop preview"
+                  className="h-7 w-7 rounded-md"
+                >
+                  <Monitor className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant={viewport === "tablet" ? "default" : "ghost"}
+                  onClick={() => setViewport("tablet")}
+                  title="Tablet preview"
+                  className="h-7 w-7 rounded-md"
+                >
+                  <Tablet className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant={viewport === "mobile" ? "default" : "ghost"}
+                  onClick={() => setViewport("mobile")}
+                  title="Mobile preview"
+                  className="h-7 w-7 rounded-md"
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                </Button>
+              </div>
 
-            <div className="hidden items-center rounded-lg border border-border/80 bg-muted/30 p-0.5 md:inline-flex">
               <Button
                 type="button"
-                size="icon-xs"
-                variant={viewport === "desktop" ? "default" : "ghost"}
-                onClick={() => setViewport("desktop")}
-                title="Desktop preview"
-                className="h-7 w-7 rounded-md"
+                size="icon-sm"
+                variant="outline"
+                onClick={() =>
+                  setSite({
+                    ...site,
+                    theme: { ...site.theme, mode: site.theme.mode === "dark" ? "light" : "dark" },
+                  })
+                }
+                title="Toggle preview light/dark mode"
+                className="h-8 w-8 rounded-lg"
               >
-                <Monitor className="h-3.5 w-3.5" />
+                {site.theme.mode === "dark" ? (
+                  <Sun className="h-3.5 w-3.5 text-amber-400" />
+                ) : (
+                  <Moon className="h-3.5 w-3.5" />
+                )}
               </Button>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant={viewport === "tablet" ? "default" : "ghost"}
-                onClick={() => setViewport("tablet")}
-                title="Tablet preview"
-                className="h-7 w-7 rounded-md"
-              >
-                <Tablet className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant={viewport === "mobile" ? "default" : "ghost"}
-                onClick={() => setViewport("mobile")}
-                title="Mobile preview"
-                className="h-7 w-7 rounded-md"
-              >
-                <Smartphone className="h-3.5 w-3.5" />
-              </Button>
-            </div>
 
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              onClick={() =>
-                setSite({
-                  ...site,
-                  theme: { ...site.theme, mode: site.theme.mode === "dark" ? "light" : "dark" },
-                })
-              }
-              title="Toggle preview light/dark mode"
-              className="h-8 w-8 rounded-lg"
-            >
-              {site.theme.mode === "dark" ? (
-                <Sun className="h-3.5 w-3.5 text-amber-400" />
-              ) : (
-                <Moon className="h-3.5 w-3.5" />
-              )}
-            </Button>
-
-            <div className="flex items-center gap-1.5 border-l border-border/60 pl-2">
               <a
                 href={previewTargetUrl}
                 target="_blank"
@@ -1082,7 +1417,7 @@ export default function WebsiteBuilderPage() {
               >
                 <ExternalLink className="mr-1 h-3.5 w-3.5" /> Open
               </a>
-              <Button type="submit" size="sm" variant="outline" disabled={saving} className="h-8 rounded-lg">
+              <Button type="button" onClick={() => void handleSaveAll()} size="sm" variant="outline" disabled={saving} className="h-8 rounded-lg">
                 {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
                 Save
               </Button>
@@ -1097,6 +1432,70 @@ export default function WebsiteBuilderPage() {
                 {site.status === "PUBLISHED" ? "Unpublish" : "Publish"}
               </Button>
             </div>
+          </div>
+
+          {/* Row 2: Studio Tools Bar (Domains, Reviews, Payments, AI, Shortcuts) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant={activeTab === "layers" ? "default" : "ghost"}
+                onClick={() => setActiveTab("layers")}
+                className="h-7 rounded-md px-2.5 text-xs"
+              >
+                <Layers className="mr-1 h-3.5 w-3.5" /> Layers
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={activeTab === "templates" ? "default" : "ghost"}
+                onClick={() => setActiveTab("templates")}
+                className="h-7 rounded-md px-2.5 text-xs"
+              >
+                <LayoutTemplate className="mr-1 h-3.5 w-3.5" /> Templates
+              </Button>
+              <div className="mx-1 hidden h-4 w-px bg-border/70 sm:block" />
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setDomainsOpen(true)}
+                className="h-7 rounded-md px-2.5 text-xs"
+              >
+                <Globe className="mr-1 h-3.5 w-3.5 text-blue-500" /> Custom Domains
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setReviewsOpen(true)}
+                className="h-7 rounded-md px-2.5 text-xs"
+              >
+                <MessageSquare className="mr-1 h-3.5 w-3.5 text-amber-500" /> Website Reviews
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setPaymentsOpen(true)}
+                className="h-7 rounded-md px-2.5 text-xs"
+              >
+                <CreditCard className="mr-1 h-3.5 w-3.5 text-emerald-500" /> UPI & Payments
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setAiBuilderOpen(true)}
+                className="h-7 rounded-md border-primary/40 bg-primary/5 px-2.5 text-xs font-semibold text-primary hover:bg-primary/10"
+              >
+                <Sparkles className="mr-1 h-3.5 w-3.5" /> AI Studio
+              </Button>
+            </div>
+            <p className="hidden text-[11px] text-muted-foreground lg:block">
+              Click any heading, paragraph, or button on the canvas to edit inline
+            </p>
           </div>
         </div>
 
@@ -1244,7 +1643,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <Label className="text-xs">Display System</Label>
                           <Select
-                            value={selectedNode.settings.display}
+                            value={selectedNode.settings?.display}
                             onValueChange={(v) =>
                               v &&
                               updateContainerSettings(selectedNode.id, {
@@ -1262,11 +1661,11 @@ export default function WebsiteBuilderPage() {
                           </Select>
                         </div>
 
-                        {selectedNode.settings.display === "flex" ? (
+                        {selectedNode.settings?.display === "flex" ? (
                           <div className="space-y-1">
                             <Label className="text-xs">Flex Direction</Label>
                             <Select
-                              value={selectedNode.settings.flexDirection}
+                              value={selectedNode.settings?.flexDirection}
                               onValueChange={(v) =>
                                 v &&
                                 updateContainerSettings(selectedNode.id, {
@@ -1287,7 +1686,7 @@ export default function WebsiteBuilderPage() {
                           <div className="space-y-1">
                             <Label className="text-xs">Grid Columns</Label>
                             <Select
-                              value={String(selectedNode.settings.gridColumns)}
+                              value={String(selectedNode.settings?.gridColumns)}
                               onValueChange={(v) =>
                                 v &&
                                 updateContainerSettings(selectedNode.id, {
@@ -1313,7 +1712,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <Label className="text-xs">Justify Content</Label>
                           <Select
-                            value={selectedNode.settings.justifyContent}
+                            value={selectedNode.settings?.justifyContent}
                             onValueChange={(v) =>
                               v &&
                               updateContainerSettings(selectedNode.id, {
@@ -1336,7 +1735,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <Label className="text-xs">Align Items</Label>
                           <Select
-                            value={selectedNode.settings.alignItems}
+                            value={selectedNode.settings?.alignItems}
                             onValueChange={(v) =>
                               v &&
                               updateContainerSettings(selectedNode.id, {
@@ -1361,7 +1760,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <Label className="text-xs">Gap</Label>
                           <Select
-                            value={selectedNode.settings.gap}
+                            value={selectedNode.settings?.gap}
                             onValueChange={(v) =>
                               v &&
                               updateContainerSettings(selectedNode.id, {
@@ -1383,7 +1782,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <Label className="text-xs">Padding</Label>
                           <Select
-                            value={selectedNode.settings.padding}
+                            value={selectedNode.settings?.padding}
                             onValueChange={(v) =>
                               v &&
                               updateContainerSettings(selectedNode.id, {
@@ -1405,7 +1804,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <Label className="text-xs">Radius</Label>
                           <Select
-                            value={selectedNode.settings.borderRadius ?? "xl"}
+                            value={selectedNode.settings?.borderRadius ?? "xl"}
                             onValueChange={(v) =>
                               v &&
                               updateContainerSettings(selectedNode.id, {
@@ -1430,7 +1829,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <div className="flex items-center justify-between">
                             <Label className="text-xs">Background</Label>
-                            {selectedNode.settings.bgColor && (
+                            {selectedNode.settings?.bgColor && (
                               <button
                                 type="button"
                                 className="text-[10px] text-primary hover:underline"
@@ -1441,7 +1840,7 @@ export default function WebsiteBuilderPage() {
                             )}
                           </div>
                           <ColorPickerField
-                            value={selectedNode.settings.bgColor || "#ffffff"}
+                            value={selectedNode.settings?.bgColor || "#ffffff"}
                             onChange={(hex) =>
                               updateContainerSettings(selectedNode.id, { bgColor: hex })
                             }
@@ -1450,7 +1849,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <div className="flex items-center justify-between">
                             <Label className="text-xs">Text Color</Label>
-                            {selectedNode.settings.textColor && (
+                            {selectedNode.settings?.textColor && (
                               <button
                                 type="button"
                                 className="text-[10px] text-primary hover:underline"
@@ -1461,7 +1860,7 @@ export default function WebsiteBuilderPage() {
                             )}
                           </div>
                           <ColorPickerField
-                            value={selectedNode.settings.textColor || "#0f172a"}
+                            value={selectedNode.settings?.textColor || "#0f172a"}
                             onChange={(hex) =>
                               updateContainerSettings(selectedNode.id, { textColor: hex })
                             }
@@ -1472,7 +1871,7 @@ export default function WebsiteBuilderPage() {
                       <label className="flex items-center justify-between rounded-xl border border-border/70 p-2.5 text-xs">
                         <span>Show Container Border</span>
                         <Switch
-                          checked={Boolean(selectedNode.settings.border)}
+                          checked={Boolean(selectedNode.settings?.border)}
                           onCheckedChange={(v) =>
                             updateContainerSettings(selectedNode.id, { border: v })
                           }
@@ -1503,7 +1902,7 @@ export default function WebsiteBuilderPage() {
                           <div className="space-y-1">
                             <Label className="text-xs">Hero Headline</Label>
                             <Input
-                              value={selectedNode.settings.heading ?? site.sections.hero.headline}
+                              value={selectedNode.settings?.heading ?? site.sections.hero.headline}
                               onChange={(e) => {
                                 updateWidgetSettings(selectedNode.id, { heading: e.target.value });
                                 setSite({
@@ -1520,7 +1919,7 @@ export default function WebsiteBuilderPage() {
                             <Label className="text-xs">Hero Subheadline</Label>
                             <Textarea
                               rows={3}
-                              value={selectedNode.settings.subheadline ?? site.sections.hero.subheadline}
+                              value={selectedNode.settings?.subheadline ?? site.sections.hero.subheadline}
                               onChange={(e) => {
                                 updateWidgetSettings(selectedNode.id, { subheadline: e.target.value });
                                 setSite({
@@ -1533,27 +1932,181 @@ export default function WebsiteBuilderPage() {
                               }}
                             />
                           </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Primary CTA Text</Label>
-                            <Input
-                              value={selectedNode.settings.buttonText ?? site.sections.hero.ctaText}
-                              onChange={(e) => {
-                                updateWidgetSettings(selectedNode.id, { buttonText: e.target.value });
+                          {(() => {
+                            const heroBtns = selectedNode.settings?.buttons ?? [
+                              {
+                                id: "hero-primary",
+                                text: selectedNode.settings?.buttonText || site.sections.hero.ctaText,
+                                href: selectedNode.settings?.buttonHref || "#contact",
+                                variant: "solid" as const,
+                              },
+                              ...(site.sections.showServices
+                                ? [
+                                    {
+                                      id: "hero-secondary",
+                                      text: "Explore Services",
+                                      href: "#services",
+                                      variant: "outline" as const,
+                                    },
+                                  ]
+                                : []),
+                            ];
+
+                            const updateHeroButtons = (next: typeof heroBtns) => {
+                              updateWidgetSettings(selectedNode.id, {
+                                buttons: next,
+                                ...(next[0]
+                                  ? { buttonText: next[0].text, buttonHref: next[0].href }
+                                  : {}),
+                              });
+                              if (next[0]) {
                                 setSite({
                                   ...site,
                                   sections: {
                                     ...site.sections,
-                                    hero: { ...site.sections.hero, ctaText: e.target.value },
+                                    hero: { ...site.sections.hero, ctaText: next[0].text },
                                   },
                                 });
-                              }}
-                            />
-                          </div>
+                              }
+                            };
+
+                            return (
+                              <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-2.5">
+                                <div className="flex items-center justify-between">
+                                  <Label className="text-xs font-bold">
+                                    Hero Buttons & Hyperlinks ({heroBtns.length})
+                                  </Label>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="outline"
+                                    onClick={() =>
+                                      updateHeroButtons([
+                                        ...heroBtns,
+                                        {
+                                          id: `hero-btn-${heroBtns.length + 1}-${Date.now().toString(36)}`,
+                                          text: "New Button",
+                                          href: "#contact",
+                                          variant: heroBtns.length % 2 === 1 ? "outline" : "solid",
+                                        },
+                                      ])
+                                    }
+                                  >
+                                    <Plus className="mr-1 h-3 w-3" /> Add
+                                  </Button>
+                                </div>
+                                {heroBtns.map((btn, idx) => (
+                                  <div
+                                    key={btn.id || idx}
+                                    className="space-y-1.5 rounded-lg border border-border/60 bg-background p-2"
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <Input
+                                        value={btn.text}
+                                        placeholder="Button Label"
+                                        className="h-7 text-xs"
+                                        onChange={(e) => {
+                                          const next = heroBtns.map((b, i) =>
+                                            i === idx ? { ...b, text: e.target.value } : b
+                                          );
+                                          updateHeroButtons(next);
+                                        }}
+                                      />
+                                      <Button
+                                        type="button"
+                                        size="icon-xs"
+                                        variant="ghost"
+                                        className="text-destructive"
+                                        onClick={() =>
+                                          updateHeroButtons(heroBtns.filter((_, i) => i !== idx))
+                                        }
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </Button>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <Input
+                                        value={btn.href}
+                                        placeholder="#contact, /courses, https://..."
+                                        className="h-7 text-xs font-mono"
+                                        onChange={(e) => {
+                                          const next = heroBtns.map((b, i) =>
+                                            i === idx ? { ...b, href: e.target.value } : b
+                                          );
+                                          updateHeroButtons(next);
+                                        }}
+                                      />
+                                      <Select
+                                        value=""
+                                        onValueChange={(val) => {
+                                          if (!val) return;
+                                          const next = heroBtns.map((b, i) =>
+                                            i === idx ? { ...b, href: val } : b
+                                          );
+                                          updateHeroButtons(next);
+                                        }}
+                                      >
+                                        <SelectTrigger className="h-7 text-[11px]">
+                                          <SelectValue placeholder="Pick Page / Section" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          <SelectItem value="#contact">Contact Section</SelectItem>
+                                          <SelectItem value="#services">Services / Programs</SelectItem>
+                                          <SelectItem value="#courses">Courses Section</SelectItem>
+                                          <SelectItem value="/courses">All Courses Page</SelectItem>
+                                          <SelectItem value="#reviews">Reviews Section</SelectItem>
+                                          <SelectItem value="#faqs">FAQs Section</SelectItem>
+                                          <SelectItem value="/learn/sign-up">Student Sign Up</SelectItem>
+                                          {customPages.map((pg) => (
+                                            <SelectItem key={pg.id} value={`/${pg.slug}`}>
+                                              Page: {pg.title}
+                                            </SelectItem>
+                                          ))}
+                                        </SelectContent>
+                                      </Select>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant={btn.variant !== "outline" ? "default" : "outline"}
+                                        className="h-6 flex-1 text-[10px]"
+                                        onClick={() =>
+                                          updateHeroButtons(
+                                            heroBtns.map((b, i) =>
+                                              i === idx ? { ...b, variant: "solid" } : b
+                                            )
+                                          )
+                                        }
+                                      >
+                                        Solid
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant={btn.variant === "outline" ? "default" : "outline"}
+                                        className="h-6 flex-1 text-[10px]"
+                                        onClick={() =>
+                                          updateHeroButtons(
+                                            heroBtns.map((b, i) =>
+                                              i === idx ? { ...b, variant: "outline" } : b
+                                            )
+                                          )
+                                        }
+                                      >
+                                        Outline
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
                           <div className="space-y-1">
                             <Label className="text-xs">Hero Banner (ImageKit / Unsplash)</Label>
                             <MediaUploader
                               category="banners"
-                              value={selectedNode.settings.imageUrl ?? site.sections.hero.heroImageUrl}
+                              value={selectedNode.settings?.imageUrl ?? site.sections.hero.heroImageUrl}
                               onUploaded={(asset) => {
                                 updateWidgetSettings(selectedNode.id, { imageUrl: asset.url });
                                 setSite({
@@ -1584,7 +2137,7 @@ export default function WebsiteBuilderPage() {
                           <div className="space-y-1">
                             <Label className="text-xs">About Title</Label>
                             <Input
-                              value={selectedNode.settings.heading ?? site.sections.about.title}
+                              value={selectedNode.settings?.heading ?? site.sections.about.title}
                               onChange={(e) => {
                                 updateWidgetSettings(selectedNode.id, { heading: e.target.value });
                                 setSite({
@@ -1601,7 +2154,7 @@ export default function WebsiteBuilderPage() {
                             <Label className="text-xs">About Story</Label>
                             <Textarea
                               rows={4}
-                              value={selectedNode.settings.body ?? site.sections.about.body}
+                              value={selectedNode.settings?.body ?? site.sections.about.body}
                               onChange={(e) => {
                                 updateWidgetSettings(selectedNode.id, { body: e.target.value });
                                 setSite({
@@ -1617,13 +2170,50 @@ export default function WebsiteBuilderPage() {
                         </>
                       )}
 
+                      {selectedNode.widgetType === "courses" && (
+                        <>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Courses Section Heading</Label>
+                            <Input
+                              placeholder="Featured Courses & Cohorts"
+                              value={selectedNode.settings?.heading ?? ""}
+                              onChange={(e) =>
+                                updateWidgetSettings(selectedNode.id, { heading: e.target.value })
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Subheadline</Label>
+                            <Textarea
+                              rows={2}
+                              placeholder="Learn step-by-step with video modules and student access..."
+                              value={selectedNode.settings?.subheadline ?? ""}
+                              onChange={(e) =>
+                                updateWidgetSettings(selectedNode.id, { subheadline: e.target.value })
+                              }
+                            />
+                          </div>
+                          <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3 text-xs text-muted-foreground">
+                            Visitors automatically see <strong>Student Sign Up</strong> (`/learn/sign-up`),{" "}
+                            <strong>Student Login</strong>, and live enrollment cards for your{" "}
+                            <strong>{courses.length}</strong> published LMS course(s).
+                          </div>
+                          <Link
+                            href={`/u/${uid}/dashboard/courses`}
+                            className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-primary/40 bg-primary/5 text-xs font-semibold text-primary hover:bg-primary/10"
+                          >
+                            Manage Courses & Curriculum in LMS →
+                          </Link>
+                        </>
+                      )}
+
                       {selectedNode.widgetType === "services" && (
                         <>
                           <div className="space-y-1">
                             <Label className="text-xs">Section Title</Label>
                             <Input
                               placeholder="Programs & Pricing"
-                              value={selectedNode.settings.heading ?? site.sections.servicesTitle ?? ""}
+                              value={selectedNode.settings?.heading ?? site.sections.servicesTitle ?? ""}
                               onChange={(e) => {
                                 updateWidgetSettings(selectedNode.id, { heading: e.target.value });
                                 setSite({
@@ -1790,7 +2380,7 @@ export default function WebsiteBuilderPage() {
                             <Label className="text-xs">FAQ Section Heading</Label>
                             <Input
                               placeholder="Frequently Asked Questions"
-                              value={selectedNode.settings.heading ?? ""}
+                              value={selectedNode.settings?.heading ?? ""}
                               onChange={(e) =>
                                 updateWidgetSettings(selectedNode.id, { heading: e.target.value })
                               }
@@ -1800,7 +2390,7 @@ export default function WebsiteBuilderPage() {
                             <Label className="text-xs">FAQ Subtitle (Optional)</Label>
                             <Input
                               placeholder="Quick answers to common questions"
-                              value={selectedNode.settings.subheadline ?? ""}
+                              value={selectedNode.settings?.subheadline ?? ""}
                               onChange={(e) =>
                                 updateWidgetSettings(selectedNode.id, { subheadline: e.target.value })
                               }
@@ -1955,7 +2545,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <Label className="text-xs">Heading / Caption</Label>
                           <Input
-                            value={selectedNode.settings.heading ?? ""}
+                            value={selectedNode.settings?.heading ?? ""}
                             onChange={(e) =>
                               updateWidgetSettings(selectedNode.id, { heading: e.target.value })
                             }
@@ -1967,7 +2557,7 @@ export default function WebsiteBuilderPage() {
                         <div className="space-y-1">
                           <Label className="text-xs">Subheadline</Label>
                           <Input
-                            value={selectedNode.settings.subheadline ?? ""}
+                            value={selectedNode.settings?.subheadline ?? ""}
                             onChange={(e) =>
                               updateWidgetSettings(selectedNode.id, { subheadline: e.target.value })
                             }
@@ -1980,7 +2570,7 @@ export default function WebsiteBuilderPage() {
                           <Label className="text-xs">Body Text</Label>
                           <Textarea
                             rows={3}
-                            value={selectedNode.settings.body ?? ""}
+                            value={selectedNode.settings?.body ?? ""}
                             onChange={(e) =>
                               updateWidgetSettings(selectedNode.id, { body: e.target.value })
                             }
@@ -1989,33 +2579,215 @@ export default function WebsiteBuilderPage() {
                       )}
 
                       {(selectedNode.widgetType === "button" || selectedNode.widgetType === "cta") && (
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          <div className="space-y-1">
-                            <Label className="text-xs">Button Text</Label>
-                            <Input
-                              value={selectedNode.settings.buttonText ?? ""}
-                              onChange={(e) =>
-                                updateWidgetSettings(selectedNode.id, { buttonText: e.target.value })
-                              }
-                            />
+                        <div className="space-y-3">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <div className="space-y-1">
+                              <Label className="text-xs">Button Text</Label>
+                              <Input
+                                value={selectedNode.settings?.buttonText ?? ""}
+                                onChange={(e) =>
+                                  updateWidgetSettings(selectedNode.id, { buttonText: e.target.value })
+                                }
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-xs">Button Link</Label>
+                              <Input
+                                value={selectedNode.settings?.buttonHref ?? `/site/${site.slug}/#contact`}
+                                placeholder={`/site/${site.slug}/#contact`}
+                                onChange={(e) =>
+                                  updateWidgetSettings(selectedNode.id, { buttonHref: e.target.value })
+                                }
+                              />
+                            </div>
                           </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Button Link</Label>
-                            <Input
-                              value={selectedNode.settings.buttonHref ?? `/site/${site.slug}/#contact`}
-                              placeholder={`/site/${site.slug}/#contact`}
-                              onChange={(e) =>
-                                updateWidgetSettings(selectedNode.id, { buttonHref: e.target.value })
-                              }
-                            />
-                          </div>
+
+                          {selectedNode.widgetType === "button" && (
+                            <div className="space-y-2.5 rounded-xl border border-border/70 p-3">
+                              <div className="grid grid-cols-3 gap-2">
+                                <div className="space-y-1">
+                                  <Label className="text-[11px]">Width</Label>
+                                  <Select
+                                    value={selectedNode.settings?.buttonWidth ?? "auto"}
+                                    onValueChange={(v) =>
+                                      v &&
+                                      updateWidgetSettings(selectedNode.id, {
+                                        buttonWidth: v as "auto" | "full",
+                                      })
+                                    }
+                                  >
+                                    <SelectTrigger className="h-8 text-xs">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="auto">Fit Content</SelectItem>
+                                      <SelectItem value="full">Full Width</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                                <div className="space-y-1">
+                                  <Label className="text-[11px]">Size</Label>
+                                  <Select
+                                    value={selectedNode.settings?.buttonSize ?? "md"}
+                                    onValueChange={(v) =>
+                                      v &&
+                                      updateWidgetSettings(selectedNode.id, {
+                                        buttonSize: v as "sm" | "md" | "lg" | "xl",
+                                      })
+                                    }
+                                  >
+                                    <SelectTrigger className="h-8 text-xs">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="sm">Small</SelectItem>
+                                      <SelectItem value="md">Medium</SelectItem>
+                                      <SelectItem value="lg">Large</SelectItem>
+                                      <SelectItem value="xl">Extra Large</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                                <div className="space-y-1">
+                                  <Label className="text-[11px]">Style</Label>
+                                  <Select
+                                    value={selectedNode.settings?.buttonVariant ?? "solid"}
+                                    onValueChange={(v) =>
+                                      v &&
+                                      updateWidgetSettings(selectedNode.id, {
+                                        buttonVariant: v as "solid" | "outline" | "ghost",
+                                      })
+                                    }
+                                  >
+                                    <SelectTrigger className="h-8 text-xs">
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="solid">Solid</SelectItem>
+                                      <SelectItem value="outline">Outline</SelectItem>
+                                      <SelectItem value="ghost">Soft Ghost</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                              </div>
+
+                              <div className="space-y-2 border-t border-border/50 pt-2">
+                                <div className="flex items-center justify-between">
+                                  <Label className="text-[11px] font-semibold">
+                                    Multi-Button Group ({selectedNode.settings?.buttons?.length ?? 0})
+                                  </Label>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="outline"
+                                    onClick={() => {
+                                      const existing = selectedNode.settings?.buttons ?? [
+                                        {
+                                          id: `btn-1-${Date.now().toString(36)}`,
+                                          text: selectedNode.settings?.buttonText || "Get Started",
+                                          href: selectedNode.settings?.buttonHref || "#contact",
+                                          variant: selectedNode.settings?.buttonVariant || "solid",
+                                          fullWidth: selectedNode.settings?.buttonWidth === "full",
+                                        },
+                                      ];
+                                      updateWidgetSettings(selectedNode.id, {
+                                        buttons: [
+                                          ...existing,
+                                          {
+                                            id: `btn-${existing.length + 1}-${Date.now().toString(36)}`,
+                                            text: `Action ${existing.length + 1}`,
+                                            href: "#contact",
+                                            variant: "outline",
+                                            fullWidth: false,
+                                          },
+                                        ],
+                                      });
+                                    }}
+                                  >
+                                    <Plus className="mr-1 h-3 w-3" /> Add Button
+                                  </Button>
+                                </div>
+
+                                {(selectedNode.settings?.buttons ?? []).map((btn, idx) => (
+                                  <div key={btn.id} className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-2">
+                                    <div className="flex items-center gap-1.5">
+                                      <Input
+                                        value={btn.text}
+                                        placeholder="Label"
+                                        className="h-7 text-xs"
+                                        onChange={(e) => {
+                                          const next = [...(selectedNode.settings?.buttons ?? [])];
+                                          next[idx] = { ...btn, text: e.target.value };
+                                          updateWidgetSettings(selectedNode.id, { buttons: next });
+                                        }}
+                                      />
+                                      <Input
+                                        value={btn.href}
+                                        placeholder="#contact"
+                                        className="h-7 text-xs"
+                                        onChange={(e) => {
+                                          const next = [...(selectedNode.settings?.buttons ?? [])];
+                                          next[idx] = { ...btn, href: e.target.value };
+                                          updateWidgetSettings(selectedNode.id, { buttons: next });
+                                        }}
+                                      />
+                                      <Button
+                                        type="button"
+                                        size="icon-xs"
+                                        variant="ghost"
+                                        onClick={() => {
+                                          const next = (selectedNode.settings?.buttons ?? []).filter(
+                                            (_, bIdx) => bIdx !== idx
+                                          );
+                                          updateWidgetSettings(selectedNode.id, {
+                                            buttons: next.length > 0 ? next : undefined,
+                                          });
+                                        }}
+                                      >
+                                        <Trash2 className="h-3 w-3 text-destructive" />
+                                      </Button>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                                      <select
+                                        value={btn.variant ?? "solid"}
+                                        onChange={(e) => {
+                                          const next = [...(selectedNode.settings?.buttons ?? [])];
+                                          next[idx] = {
+                                            ...btn,
+                                            variant: e.target.value as "solid" | "outline" | "ghost",
+                                          };
+                                          updateWidgetSettings(selectedNode.id, { buttons: next });
+                                        }}
+                                        className="h-6 rounded border border-border bg-background px-1.5 text-[11px]"
+                                      >
+                                        <option value="solid">Solid</option>
+                                        <option value="outline">Outline</option>
+                                        <option value="ghost">Ghost</option>
+                                      </select>
+                                      <label className="flex items-center gap-1">
+                                        <input
+                                          type="checkbox"
+                                          checked={Boolean(btn.fullWidth)}
+                                          onChange={(e) => {
+                                            const next = [...(selectedNode.settings?.buttons ?? [])];
+                                            next[idx] = { ...btn, fullWidth: e.target.checked };
+                                            updateWidgetSettings(selectedNode.id, { buttons: next });
+                                          }}
+                                        />
+                                        Full Width
+                                      </label>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
 
                       {selectedNode.widgetType === "image" && (
                         <MediaUploader
                           category="gallery"
-                          value={selectedNode.settings.imageUrl}
+                          value={selectedNode.settings?.imageUrl}
                           onUploaded={(asset) =>
                             updateWidgetSettings(selectedNode.id, { imageUrl: asset.url })
                           }
@@ -2024,6 +2796,205 @@ export default function WebsiteBuilderPage() {
                           }
                         />
                       )}
+
+                      {selectedNode.widgetType === "video" && (
+                        <div className="space-y-1">
+                          <Label className="text-xs">YouTube or Video Embed URL</Label>
+                          <Input
+                            value={selectedNode.settings?.videoUrl ?? ""}
+                            placeholder="https://www.youtube.com/watch?v=..."
+                            onChange={(e) =>
+                              updateWidgetSettings(selectedNode.id, { videoUrl: e.target.value })
+                            }
+                          />
+                        </div>
+                      )}
+
+                      {selectedNode.widgetType === "payment" && (
+                        <div className="space-y-2.5">
+                          <div className="space-y-1">
+                            <Label className="text-xs">Default Amount (INR)</Label>
+                            <Input
+                              type="number"
+                              min={0}
+                              value={selectedNode.settings?.paymentAmount ?? 499}
+                              onChange={(e) =>
+                                updateWidgetSettings(selectedNode.id, {
+                                  paymentAmount: Number(e.target.value) || 0,
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Payment Description</Label>
+                            <Input
+                              value={selectedNode.settings?.paymentDescription ?? ""}
+                              placeholder="Course fee / Consultation deposit"
+                              onChange={(e) =>
+                                updateWidgetSettings(selectedNode.id, {
+                                  paymentDescription: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="w-full"
+                            onClick={() => setPaymentsOpen(true)}
+                          >
+                            <CreditCard className="mr-1.5 h-3.5 w-3.5" /> Configure UPI, QR &amp; Razorpay
+                          </Button>
+                        </div>
+                      )}
+
+                      {selectedNode.widgetType === "pricing" && (() => {
+                        const plans =
+                          selectedNode.settings?.pricingPlans && selectedNode.settings.pricingPlans.length > 0
+                            ? selectedNode.settings.pricingPlans
+                            : [
+                                {
+                                  name: "Starter",
+                                  price: "₹999",
+                                  description: "Essential package for individuals",
+                                  features: ["Core access", "Email support"],
+                                  ctaText: "Get Started",
+                                },
+                                {
+                                  name: "Pro",
+                                  price: "₹2,499",
+                                  description: "Best for growing teams",
+                                  features: ["Everything in Starter", "Priority support", "Customizations"],
+                                  ctaText: "Choose Pro",
+                                  highlighted: true,
+                                },
+                              ];
+
+                        return (
+                          <div className="space-y-3 rounded-xl border border-border/70 p-3">
+                            <div className="flex items-center justify-between">
+                              <Label className="text-xs font-bold">Pricing Plans ({plans.length})</Label>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() =>
+                                  updateWidgetSettings(selectedNode.id, {
+                                    pricingPlans: [
+                                      ...plans,
+                                      {
+                                        name: `Plan ${plans.length + 1}`,
+                                        price: "₹1,499",
+                                        description: "New package",
+                                        features: ["Feature 1", "Feature 2"],
+                                        ctaText: "Select Plan",
+                                      },
+                                    ],
+                                  })
+                                }
+                              >
+                                <Plus className="mr-1 h-3 w-3" /> Add Plan
+                              </Button>
+                            </div>
+                            {plans.map((plan, idx) => (
+                              <div key={idx} className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <Input
+                                    value={plan.name}
+                                    placeholder="Plan name"
+                                    className="h-7 text-xs font-semibold"
+                                    onChange={(e) => {
+                                      const next = plans.map((p, i) =>
+                                        i === idx ? { ...p, name: e.target.value } : p
+                                      );
+                                      updateWidgetSettings(selectedNode.id, { pricingPlans: next });
+                                    }}
+                                  />
+                                  <Input
+                                    value={plan.price}
+                                    placeholder="₹999"
+                                    className="h-7 w-24 text-xs"
+                                    onChange={(e) => {
+                                      const next = plans.map((p, i) =>
+                                        i === idx ? { ...p, price: e.target.value } : p
+                                      );
+                                      updateWidgetSettings(selectedNode.id, { pricingPlans: next });
+                                    }}
+                                  />
+                                  {plans.length > 1 && (
+                                    <Button
+                                      type="button"
+                                      size="icon-xs"
+                                      variant="ghost"
+                                      onClick={() =>
+                                        updateWidgetSettings(selectedNode.id, {
+                                          pricingPlans: plans.filter((_, i) => i !== idx),
+                                        })
+                                      }
+                                    >
+                                      <Trash2 className="h-3 w-3 text-destructive" />
+                                    </Button>
+                                  )}
+                                </div>
+                                <Input
+                                  value={plan.description ?? ""}
+                                  placeholder="Short description"
+                                  className="h-7 text-xs"
+                                  onChange={(e) => {
+                                    const next = plans.map((p, i) =>
+                                      i === idx ? { ...p, description: e.target.value } : p
+                                    );
+                                    updateWidgetSettings(selectedNode.id, { pricingPlans: next });
+                                  }}
+                                />
+                                <Textarea
+                                  rows={2}
+                                  value={(plan.features ?? []).join("\n")}
+                                  placeholder="One feature per line"
+                                  className="text-xs"
+                                  onChange={(e) => {
+                                    const feats = e.target.value
+                                      .split("\n")
+                                      .map((f) => f.trim())
+                                      .filter(Boolean);
+                                    const next = plans.map((p, i) =>
+                                      i === idx ? { ...p, features: feats } : p
+                                    );
+                                    updateWidgetSettings(selectedNode.id, { pricingPlans: next });
+                                  }}
+                                />
+                                <div className="flex items-center justify-between gap-2">
+                                  <Input
+                                    value={plan.ctaText ?? ""}
+                                    placeholder="Button text"
+                                    className="h-7 text-xs"
+                                    onChange={(e) => {
+                                      const next = plans.map((p, i) =>
+                                        i === idx ? { ...p, ctaText: e.target.value } : p
+                                      );
+                                      updateWidgetSettings(selectedNode.id, { pricingPlans: next });
+                                    }}
+                                  />
+                                  <label className="flex shrink-0 items-center gap-1 text-[11px]">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(plan.highlighted)}
+                                      onChange={(e) => {
+                                        const next = plans.map((p, i) =>
+                                          i === idx ? { ...p, highlighted: e.target.checked } : p
+                                        );
+                                        updateWidgetSettings(selectedNode.id, { pricingPlans: next });
+                                      }}
+                                    />
+                                    Featured
+                                  </label>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
 
                       {/* Shared Style Controls on Any Widget */}
                       <div className="space-y-2.5 border-t border-border/60 pt-3">
@@ -2034,7 +3005,7 @@ export default function WebsiteBuilderPage() {
                           <Button
                             type="button"
                             size="xs"
-                            variant={selectedNode.settings.align !== "center" && selectedNode.settings.align !== "right" ? "default" : "outline"}
+                            variant={selectedNode.settings?.align !== "center" && selectedNode.settings?.align !== "right" ? "default" : "outline"}
                             onClick={() => updateWidgetSettings(selectedNode.id, { align: "left" })}
                           >
                             <AlignLeft className="h-3.5 w-3.5" />
@@ -2042,7 +3013,7 @@ export default function WebsiteBuilderPage() {
                           <Button
                             type="button"
                             size="xs"
-                            variant={selectedNode.settings.align === "center" ? "default" : "outline"}
+                            variant={selectedNode.settings?.align === "center" ? "default" : "outline"}
                             onClick={() => updateWidgetSettings(selectedNode.id, { align: "center" })}
                           >
                             <AlignCenter className="h-3.5 w-3.5" />
@@ -2050,13 +3021,13 @@ export default function WebsiteBuilderPage() {
                           <Button
                             type="button"
                             size="xs"
-                            variant={selectedNode.settings.align === "right" ? "default" : "outline"}
+                            variant={selectedNode.settings?.align === "right" ? "default" : "outline"}
                             onClick={() => updateWidgetSettings(selectedNode.id, { align: "right" })}
                           >
                             <AlignRight className="h-3.5 w-3.5" />
                           </Button>
                           <Select
-                            value={selectedNode.settings.padding ?? "none"}
+                            value={selectedNode.settings?.padding ?? "none"}
                             onValueChange={(v) =>
                               v &&
                               updateWidgetSettings(selectedNode.id, {
@@ -2080,7 +3051,7 @@ export default function WebsiteBuilderPage() {
                           <div className="space-y-1">
                             <Label className="text-xs">Background Color</Label>
                             <ColorPickerField
-                              value={selectedNode.settings.bgColor || site.theme.primaryColor}
+                              value={selectedNode.settings?.bgColor || site.theme.primaryColor}
                               onChange={(hex) =>
                                 updateWidgetSettings(selectedNode.id, { bgColor: hex })
                               }
@@ -2089,7 +3060,7 @@ export default function WebsiteBuilderPage() {
                           <div className="space-y-1">
                             <Label className="text-xs">Text Color</Label>
                             <ColorPickerField
-                              value={selectedNode.settings.textColor || "#0f172a"}
+                              value={selectedNode.settings?.textColor || "#0f172a"}
                               onChange={(hex) =>
                                 updateWidgetSettings(selectedNode.id, { textColor: hex })
                               }
@@ -2124,12 +3095,149 @@ export default function WebsiteBuilderPage() {
                         </label>
                       </div>
 
-                      <div className="space-y-1">
-                        <Label className="text-xs">Navbar CTA Label</Label>
-                        <Input
-                          value={navbar.ctaLabel}
-                          onChange={(e) => updateNavbar({ ctaLabel: e.target.value })}
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Business Logo (Navbar &amp; Footer)</Label>
+                        <MediaUploader
+                          category="logo"
+                          value={site.branding.logoUrl}
+                          label="Upload or replace logo"
+                          onUploaded={async (asset) => {
+                            setSite({
+                              ...site,
+                              branding: { ...site.branding, logoUrl: asset.url },
+                            });
+                            try {
+                              await apiFetch("/api/business", {
+                                method: "PATCH",
+                                body: JSON.stringify({ logo: asset.url }),
+                              });
+                            } catch {
+                              // Website state is updated; business sync is best-effort
+                            }
+                          }}
+                          onRemove={async () => {
+                            setSite({
+                              ...site,
+                              branding: { ...site.branding, logoUrl: "" },
+                            });
+                            try {
+                              await apiFetch("/api/business", {
+                                method: "PATCH",
+                                body: JSON.stringify({ logo: "" }),
+                              });
+                            } catch {
+                              // ignore
+                            }
+                          }}
                         />
+                      </div>
+
+                      <div className="space-y-2 rounded-xl border border-border/70 p-3">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs font-semibold">Show Primary Header Button</Label>
+                          <Switch
+                            checked={navbar.showCta !== false}
+                            onCheckedChange={(v) => updateNavbar({ showCta: v })}
+                          />
+                        </div>
+                        {navbar.showCta !== false && (
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <Input
+                              value={navbar.ctaLabel}
+                              placeholder="Book Now"
+                              onChange={(e) => updateNavbar({ ctaLabel: e.target.value })}
+                            />
+                            <Input
+                              value={navbar.ctaHref ?? "#contact"}
+                              placeholder="#contact"
+                              onChange={(e) => updateNavbar({ ctaHref: e.target.value })}
+                            />
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5 border-t border-border/50 pt-2">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-[11px] font-semibold">
+                              Custom Header Buttons ({navbar.buttons?.length ?? 0})
+                            </Label>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              onClick={() => {
+                                const cur = navbar.buttons ?? [
+                                  {
+                                    id: `hdr-${Date.now().toString(36)}`,
+                                    label: navbar.ctaLabel || "Book Now",
+                                    href: navbar.ctaHref || "#contact",
+                                    variant: "solid" as const,
+                                  },
+                                ];
+                                updateNavbar({
+                                  buttons: [
+                                    ...cur,
+                                    {
+                                      id: `hdr-${cur.length + 1}-${Date.now().toString(36)}`,
+                                      label: "Contact",
+                                      href: "#contact",
+                                      variant: "outline" as const,
+                                    },
+                                  ],
+                                });
+                              }}
+                            >
+                              <Plus className="mr-1 h-3 w-3" /> Add Button
+                            </Button>
+                          </div>
+
+                          {(navbar.buttons ?? []).map((hb, idx) => (
+                            <div key={hb.id} className="flex items-center gap-1.5">
+                              <Input
+                                value={hb.label}
+                                className="h-7 text-xs"
+                                placeholder="Label"
+                                onChange={(e) => {
+                                  const next = [...(navbar.buttons ?? [])];
+                                  next[idx] = { ...hb, label: e.target.value };
+                                  updateNavbar({ buttons: next });
+                                }}
+                              />
+                              <Input
+                                value={hb.href}
+                                className="h-7 text-xs"
+                                placeholder="#contact"
+                                onChange={(e) => {
+                                  const next = [...(navbar.buttons ?? [])];
+                                  next[idx] = { ...hb, href: e.target.value };
+                                  updateNavbar({ buttons: next });
+                                }}
+                              />
+                              <select
+                                value={hb.variant ?? "solid"}
+                                onChange={(e) => {
+                                  const next = [...(navbar.buttons ?? [])];
+                                  next[idx] = { ...hb, variant: e.target.value as "solid" | "outline" };
+                                  updateNavbar({ buttons: next });
+                                }}
+                                className="h-7 rounded border border-border bg-background px-1 text-[11px]"
+                              >
+                                <option value="solid">Solid</option>
+                                <option value="outline">Outline</option>
+                              </select>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                onClick={() => {
+                                  const next = (navbar.buttons ?? []).filter((_, i) => i !== idx);
+                                  updateNavbar({ buttons: next.length > 0 ? next : undefined });
+                                }}
+                              >
+                                <Trash2 className="h-3 w-3 text-destructive" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
                       </div>
 
                       <div className="space-y-2 border-t border-border/60 pt-3">
@@ -2203,8 +3311,10 @@ export default function WebsiteBuilderPage() {
                       copyrightText: site.sections.footerNote ?? "",
                       links: [],
                       images: [],
+                      socialLinks: [],
                     };
-                    const updateFooter = (patch: Partial<typeof footerCfg>) =>
+                    const updateFooter = (patch: Partial<typeof footerCfg>) => {
+                      setAutosaveStatus("unsaved");
                       setSite({
                         ...site,
                         sections: {
@@ -2212,6 +3322,7 @@ export default function WebsiteBuilderPage() {
                           footer: { ...footerCfg, ...patch },
                         },
                       });
+                    };
 
                     return (
                       <div className="space-y-3.5">
@@ -2314,6 +3425,99 @@ export default function WebsiteBuilderPage() {
                             slug={site.slug}
                             onChange={(nextLinks) => updateFooter({ links: nextLinks })}
                           />
+                        </div>
+
+                        {/* Footer Social Media Icons (YouTube, Instagram, Facebook, X, Snapchat) */}
+                        <div className="space-y-2.5 border-t border-border/60 pt-3">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <Label className="text-xs font-semibold">
+                                Footer Social Links ({footerCfg.socialLinks?.length ?? 0})
+                              </Label>
+                              <p className="text-[10px] text-muted-foreground">
+                                Official brand icons shown exclusively in the footer
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {SOCIAL_PLATFORM_OPTIONS.map((opt) => (
+                              <Button
+                                key={opt.id}
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                className="h-7 gap-1.5 px-2 text-[11px]"
+                                onClick={() => {
+                                  const existing = footerCfg.socialLinks ?? [];
+                                  updateFooter({
+                                    socialLinks: [
+                                      ...existing,
+                                      {
+                                        id: nextTreeNodeId("fsoc"),
+                                        platform: opt.id,
+                                        url: opt.placeholder,
+                                      },
+                                    ],
+                                  });
+                                }}
+                              >
+                                <SocialBrandIcon platform={opt.id} className="h-3.5 w-3.5" />
+                                + {opt.label}
+                              </Button>
+                            ))}
+                          </div>
+
+                          {(footerCfg.socialLinks ?? []).map((soc, idx) => (
+                            <div
+                              key={soc.id}
+                              className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/20 p-2"
+                            >
+                              <div
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background"
+                                style={{ color: site.theme.primaryColor || "#2563eb" }}
+                              >
+                                <SocialBrandIcon platform={soc.platform} className="h-4 w-4" />
+                              </div>
+                              <select
+                                value={soc.platform}
+                                onChange={(e) => {
+                                  const next = [...(footerCfg.socialLinks ?? [])];
+                                  next[idx] = { ...soc, platform: e.target.value as SocialPlatformId };
+                                  updateFooter({ socialLinks: next });
+                                }}
+                                className="h-7 rounded border border-border bg-background px-1.5 text-xs"
+                              >
+                                {SOCIAL_PLATFORM_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <Input
+                                value={soc.url}
+                                placeholder="https://..."
+                                className="h-7 flex-1 text-xs"
+                                onChange={(e) => {
+                                  const next = [...(footerCfg.socialLinks ?? [])];
+                                  next[idx] = { ...soc, url: e.target.value };
+                                  updateFooter({ socialLinks: next });
+                                }}
+                              />
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                onClick={() =>
+                                  updateFooter({
+                                    socialLinks: (footerCfg.socialLinks ?? []).filter((_, i) => i !== idx),
+                                  })
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                              </Button>
+                            </div>
+                          ))}
                         </div>
 
                         {/* Footer Images (Unsplash Stock / ImageKit) */}
@@ -2515,7 +3719,7 @@ export default function WebsiteBuilderPage() {
                   <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
                   <span className="h-2.5 w-2.5 rounded-full bg-amber-500/80" />
                   <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/80" />
-                  <span className="ml-2 font-mono text-[11px]">startify.in{previewTargetUrl}</span>
+                  <span className="ml-2 font-mono text-[11px]">{process.env.NEXT_PUBLIC_SITE_URL}{previewTargetUrl}</span>
                 </div>
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium">
                   <MousePointerClick className="h-3 w-3 text-primary" />
@@ -2539,11 +3743,12 @@ export default function WebsiteBuilderPage() {
                   onMoveBlock={handleMoveLayer}
                   onDuplicateBlock={handleDuplicateLayer}
                   onDeleteBlock={handleDeleteLayer}
+                  onInlineUpdateWidget={handleInlineUpdateWidget}
+                  onUpdateNavbar={updateNavbar}
                   onPreviewModeChange={(nextMode) =>
                     setSite({ ...site, theme: { ...site.theme, mode: nextMode } })
                   }
                   treeOverride={activeCustomPage ? tree : undefined}
-                  customPageTitle={activeCustomPage?.title}
                   site={{
                     slug: site.slug,
                     templateId: site.templateId,
@@ -2553,6 +3758,7 @@ export default function WebsiteBuilderPage() {
                     branding: site.branding,
                     sections: site.sections,
                     services,
+                    courses,
                   }}
                 />
               </div>
@@ -2567,7 +3773,7 @@ export default function WebsiteBuilderPage() {
             ) : null}
           </DragOverlay>
         </DndContext>
-      </form>
+      </div>
 
       {/* New Custom Page Dialog */}
       <Dialog open={newPageOpen} onOpenChange={setNewPageOpen}>
@@ -2625,6 +3831,63 @@ export default function WebsiteBuilderPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Custom Domains Dialog */}
+      <Dialog open={domainsOpen} onOpenChange={setDomainsOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Custom Domains & Website URL</DialogTitle>
+          </DialogHeader>
+          <CustomDomainsPanel
+            currentSlug={site.slug}
+            onSlugSaved={(nextSlug) => setSite((prev) => (prev ? { ...prev, slug: nextSlug } : prev))}
+          />
+        </DialogContent>
+      </Dialog>
+
+      {/* Customer Website Reviews Dialog */}
+      <Dialog open={reviewsOpen} onOpenChange={setReviewsOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Customer Website Reviews</DialogTitle>
+          </DialogHeader>
+          <WebsiteReviewsPanel />
+        </DialogContent>
+      </Dialog>
+
+      {/* Website Payments (UPI, QR, Razorpay) Dialog */}
+      <Dialog open={paymentsOpen} onOpenChange={setPaymentsOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Website Payment Methods (UPI / QR / Razorpay)</DialogTitle>
+          </DialogHeader>
+          <WebsitePaymentsPanel />
+        </DialogContent>
+      </Dialog>
+
+      {/* Pro Gemini AI Website Builder Dialog */}
+      <AiWebsiteBuilderDialog
+        open={aiBuilderOpen}
+        onOpenChange={setAiBuilderOpen}
+        currentTree={tree}
+        onApplyLayoutTree={(nextTree) => updateTree(nextTree)}
+      />
+
+      <ConfirmAlertDialog
+        open={Boolean(deletePageTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeletePageTarget(null);
+        }}
+        title="Delete Website Page?"
+        description={
+          deletePageTarget
+            ? `Delete page "${deletePageTarget.title}"? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete Page"
+        loading={deletingPage}
+        onConfirm={confirmDeleteCustomPage}
+      />
     </div>
   );
 }

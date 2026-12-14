@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { Copy, ImageIcon, Loader2, Sparkles, Trash2 } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { MediaUploader } from "@/components/media/media-uploader";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,6 +40,8 @@ export default function GrowthHubPage() {
 
   const [assets, setAssets] = useState<MediaItem[]>([]);
   const [ikConfigured, setIkConfigured] = useState(false);
+  const [deleteAssetId, setDeleteAssetId] = useState<string | null>(null);
+  const [deletingAsset, setDeletingAsset] = useState(false);
 
   const loadAssets = useCallback(async () => {
     try {
@@ -82,14 +85,22 @@ export default function GrowthHubPage() {
     }
   }
 
-  async function handleDeleteAsset(id: string) {
-    if (!window.confirm("Delete this media asset?")) return;
+  function handleDeleteAsset(id: string) {
+    setDeleteAssetId(id);
+  }
+
+  async function confirmDeleteAsset() {
+    if (!deleteAssetId) return;
+    setDeletingAsset(true);
     try {
-      await apiFetch(`/api/media/${id}`, { method: "DELETE" });
+      await apiFetch(`/api/media/${deleteAssetId}`, { method: "DELETE" });
       toast.success("Asset deleted");
+      setDeleteAssetId(null);
       await loadAssets();
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Failed to delete asset");
+    } finally {
+      setDeletingAsset(false);
     }
   }
 
@@ -254,6 +265,18 @@ export default function GrowthHubPage() {
           </CardContent>
         </Card>
       </div>
+
+      <ConfirmAlertDialog
+        open={Boolean(deleteAssetId)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteAssetId(null);
+        }}
+        title="Delete Media Asset?"
+        description="Are you sure you want to delete this media asset from your library?"
+        confirmLabel="Delete"
+        loading={deletingAsset}
+        onConfirm={confirmDeleteAsset}
+      />
     </div>
   );
 }

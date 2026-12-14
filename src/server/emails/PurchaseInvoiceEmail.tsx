@@ -5,6 +5,7 @@ import {
   Heading,
   Hr,
   Html,
+  Img,
   Preview,
   Section,
   Text,
@@ -46,6 +47,15 @@ export function PurchaseInvoiceEmail({
       <Body style={mainStyle}>
         <Container style={cardStyle}>
           <Section style={headerStyle}>
+            <div style={logoWrapStyle}>
+              <Img
+                src="cid:startify-logo"
+                alt="Startify"
+                width="40"
+                height="40"
+                style={logoImgStyle}
+              />
+            </div>
             <Heading style={brandTitleStyle}>{businessName}</Heading>
             <Text style={brandTaglineStyle}>
               Invoice #{invoiceNumber} · {statusLabel}
@@ -113,6 +123,14 @@ const headerStyle = {
   textAlign: "center" as const,
 };
 
+const logoWrapStyle = {
+  display: "inline-block",
+  padding: "6px",
+  borderRadius: "14px",
+  backgroundColor: "#ffffff",
+  marginBottom: "10px",
+};
+const logoImgStyle = { display: "block", borderRadius: "8px" };
 const brandTitleStyle = { color: "#ffffff", fontSize: "21px", fontWeight: "800", margin: "0" };
 const brandTaglineStyle = { color: "#dbeafe", fontSize: "13px", margin: "6px 0 0" };
 const contentStyle = { padding: "32px" };

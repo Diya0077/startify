@@ -24,7 +24,6 @@ export function CustomPageRenderer({
     <StorefrontRenderer
       site={site}
       treeOverride={tree}
-      customPageTitle={page.title}
     />
   );
 }

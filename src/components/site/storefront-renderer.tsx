@@ -7,25 +7,52 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  BookOpen,
   CheckCircle2,
   Clock,
   Columns2,
   Copy,
   ExternalLink,
+  GraduationCap,
   GripVertical,
   Layers,
+  Link2,
   Mail,
   MapPin,
   Menu,
   Moon,
   Pencil,
   Phone,
+  Plus,
   Repeat,
   Sparkles,
   Star,
   Sun,
   Trash2,
+  UserPlus,
+  X,
 } from "lucide-react";
+
+/** Uses Next.js <Link> for internal SPA navigation and <a> only for external/protocol URIs. */
+function SmartLink({
+  href,
+  children,
+  ...props
+}: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+  const isExternalOrProtocol = /^(https?:\/\/|mailto:|tel:|upi:)/i.test(href);
+  if (isExternalOrProtocol) {
+    return (
+      <a href={href} {...props}>
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link href={href} {...props}>
+      {children}
+    </Link>
+  );
+}
 
 /** Crisp WhatsApp emblem icon for public storefront & service quick-chat links. */
 export function WhatsAppIcon({ className = "h-4 w-4" }: { className?: string }) {
@@ -48,9 +75,14 @@ import {
   type ElementorNode,
   type LayoutTree,
   type WidgetNode,
+  type WidgetSettings,
 } from "@/lib/constants/elementor-tree";
 import { formatMoney } from "@/lib/money";
 import { PublicContactForm } from "@/components/site/public-contact-form";
+import { PublicPaymentWidget } from "@/components/site/public-payment-widget";
+import { PublicReviewsSection } from "@/components/site/public-reviews-section";
+import { SocialBrandIcon, type SocialPlatformId } from "@/components/site/social-brand-icons";
+import { InlineEditableText } from "@/components/website-builder/inline-editable-text";
 import {
   Accordion,
   AccordionContent,
@@ -87,14 +119,41 @@ export interface NavbarLinkItem {
   href: string;
 }
 
+export interface NavbarButtonItem {
+  id: string;
+  label: string;
+  href: string;
+  variant?: "solid" | "outline";
+}
+
 export interface NavbarConfig {
   showLogo: boolean;
   showTagline: boolean;
   sticky: boolean;
   showThemeToggle: boolean;
   showWhatsappCta: boolean;
+  showCta?: boolean;
   ctaLabel: string;
+  ctaHref?: string;
+  buttons?: NavbarButtonItem[];
   links: NavbarLinkItem[];
+}
+
+export interface StorefrontCourseItem {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle?: string;
+  description: string;
+  thumbnailUrl?: string;
+  instructorName: string;
+  priceMinor: number;
+  discountedPriceMinor?: number;
+  currency: string;
+  durationText?: string;
+  level: "Beginner" | "Intermediate" | "Advanced";
+  category?: string;
+  totalLessons: number;
 }
 
 export interface StorefrontServiceItem {
@@ -164,6 +223,11 @@ export interface StorefrontData {
       copyrightText?: string;
       links: NavbarLinkItem[];
       images: Array<{ url: string; caption?: string }>;
+      socialLinks?: Array<{
+        id: string;
+        platform: SocialPlatformId;
+        url: string;
+      }>;
     };
     layoutTree?: LayoutTree;
     customBlocks?: CustomWebsiteBlock[];
@@ -180,6 +244,7 @@ export interface StorefrontData {
     sectionOrder?: string[];
   };
   services: StorefrontServiceItem[];
+  courses?: StorefrontCourseItem[];
 }
 
 const DEFAULT_NAV_LINKS: NavbarLinkItem[] = [
@@ -319,17 +384,28 @@ function InteractiveLayerChrome({
     data: { kind: "node", nodeId },
   });
 
+  const { setNodeRef: setDropRef, isOver: isWidgetOver } = useDroppable({
+    id: `widget-drop:${nodeId}`,
+    data: { kind: "widget", nodeId },
+    disabled: Boolean(isContainer),
+  });
+
   const isSelected = selectedBlock === nodeId;
 
   return (
     <div
-      ref={setDragRef}
+      ref={(el) => {
+        setDragRef(el);
+        setDropRef(el);
+      }}
       onClick={(e) => {
         e.stopPropagation();
         onSelectBlock?.(nodeId);
       }}
       className={`group/el relative cursor-pointer transition-all rounded-2xl ${
         isDragging ? "opacity-40" : ""
+      } ${
+        isWidgetOver && !isContainer ? "ring-2 ring-emerald-500 bg-emerald-500/5" : ""
       } ${
         isSelected
           ? isContainer
@@ -433,8 +509,9 @@ export function StorefrontRenderer({
   onDuplicateBlock,
   onDeleteBlock,
   onPreviewModeChange,
+  onInlineUpdateWidget,
+  onUpdateNavbar,
   treeOverride,
-  customPageTitle,
 }: {
   site: StorefrontData;
   isPreviewMode?: boolean;
@@ -444,11 +521,13 @@ export function StorefrontRenderer({
   onDuplicateBlock?: (id: string) => void;
   onDeleteBlock?: (id: string) => void;
   onPreviewModeChange?: (nextMode: "light" | "dark") => void;
+  onInlineUpdateWidget?: (nodeId: string, patch: Partial<WidgetSettings>) => void;
+  onUpdateNavbar?: (patch: Partial<NavbarConfig>) => void;
   treeOverride?: LayoutTree;
-  customPageTitle?: string;
 }) {
   const [visitorModeOverride, setVisitorModeOverride] = useState<"light" | "dark" | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingHeroBtnLinkIdx, setEditingHeroBtnLinkIdx] = useState<number | null>(null);
 
   const effectiveMode = isPreviewMode
     ? site.theme.mode
@@ -535,11 +614,22 @@ export function StorefrontRenderer({
                 : "text-lg @xl:text-xl";
         return (
           <div style={styleObj} className={`flex flex-col ${alignClass} ${padCls} ${radCls}`}>
-            <h2 className={`font-extrabold tracking-tight ${sizeCls}`}>
-              {s.heading || "Editable Heading"}
-            </h2>
-            {s.subheadline && (
-              <p className="mt-1.5 text-sm opacity-80">{s.subheadline}</p>
+            <InlineEditableText
+              as="h2"
+              editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+              value={s.heading || "Editable Heading"}
+              onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+              className={`font-extrabold tracking-tight ${sizeCls}`}
+            />
+            {(s.subheadline || (isPreviewMode && onInlineUpdateWidget)) && (
+              <InlineEditableText
+                as="p"
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={s.subheadline || ""}
+                placeholder="Click to add subheadline..."
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { subheadline: val })}
+                className="mt-1.5 text-sm opacity-80"
+              />
             )}
           </div>
         );
@@ -548,10 +638,25 @@ export function StorefrontRenderer({
       case "text":
         return (
           <div style={styleObj} className={`flex flex-col ${alignClass} ${padCls} ${radCls}`}>
-            {s.heading && <h3 className="mb-1.5 text-lg font-bold">{s.heading}</h3>}
-            <p className="whitespace-pre-line text-sm leading-7 opacity-85">
-              {s.body || "Double-click or use Inspect to edit this paragraph block inside your flex or grid container."}
-            </p>
+            {(s.heading || (isPreviewMode && onInlineUpdateWidget)) && (
+              <InlineEditableText
+                as="h3"
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={s.heading || ""}
+                placeholder="Optional heading..."
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                className="mb-1.5 text-lg font-bold"
+              />
+            )}
+            <InlineEditableText
+              as="p"
+              multiline
+              richText
+              editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+              value={s.body || "Click to edit this paragraph block inside your flex or grid container."}
+              onChange={(val) => onInlineUpdateWidget?.(node.id, { body: val })}
+              className="whitespace-pre-line text-sm leading-7 opacity-85"
+            />
           </div>
         );
 
@@ -574,25 +679,139 @@ export function StorefrontRenderer({
           </div>
         );
 
-      case "button":
+      case "button": {
+        const sizeCls =
+          s.buttonSize === "xl"
+            ? "min-h-14 px-8 py-3.5 text-base"
+            : s.buttonSize === "lg"
+              ? "min-h-12 px-7 py-3 text-sm"
+              : s.buttonSize === "sm"
+                ? "min-h-9 px-4 py-1.5 text-xs"
+                : "min-h-11 px-6 py-2.5 text-sm";
+        const radBtnCls =
+          s.borderRadius === "none"
+            ? "rounded-none"
+            : s.borderRadius === "md"
+              ? "rounded-lg"
+              : s.borderRadius === "xl"
+                ? "rounded-xl"
+                : "rounded-full";
+
+        const buttonItems = s.buttons
+          ? s.buttons
+          : [
+              {
+                id: "primary",
+                text: s.buttonText || "Get Started",
+                href: s.buttonHref || "#contact",
+                variant: s.buttonVariant || "solid",
+                bgColor: s.bgColor,
+                textColor: s.textColor,
+                fullWidth: s.buttonWidth === "full",
+              },
+            ];
+
+        const justifyCls =
+          s.align === "center"
+            ? "justify-center"
+            : s.align === "right"
+              ? "justify-end"
+              : "justify-start";
+
+        const updateBtnList = (next: typeof buttonItems) => {
+          onInlineUpdateWidget?.(node.id, { buttons: next });
+        };
+
         return (
-          <div className={`flex flex-col ${alignClass} ${padCls}`}>
-            <a
-              href={resolveStorefrontHref(s.buttonHref, site.slug, "#contact")}
-              onClick={(e) => {
-                if (isPreviewMode) e.preventDefault();
-              }}
-              style={{
-                backgroundColor: s.bgColor || accent,
-                color: s.textColor || "#ffffff",
-              }}
-              className="inline-flex h-11 w-fit items-center gap-2 rounded-full px-6 text-sm font-bold shadow-md transition hover:opacity-90"
-            >
-              {s.buttonText || "Get Started"}
-              <ArrowRight className="h-4 w-4" />
-            </a>
+          <div className={`flex flex-wrap items-center gap-3 ${justifyCls} ${padCls}`}>
+            {buttonItems.map((btn, idx) => {
+              const btnBg = btn.bgColor || s.bgColor || accent;
+              const btnColor = btn.textColor || s.textColor || "#ffffff";
+              const isFull = btn.fullWidth || s.buttonWidth === "full";
+              const variant = btn.variant || s.buttonVariant || "solid";
+              const btnStyle: CSSProperties =
+                variant === "outline"
+                  ? { borderColor: btnBg, color: btnBg, borderWidth: 2, backgroundColor: "transparent" }
+                  : variant === "ghost"
+                    ? { color: btnBg, backgroundColor: `${btnBg}15` }
+                    : { backgroundColor: btnBg, color: btnColor };
+
+              return (
+                <div
+                  key={btn.id || idx}
+                  className={`group/btn relative inline-flex ${isFull ? "w-full flex-1 basis-full" : "w-fit"}`}
+                >
+                  <SmartLink
+                    href={resolveStorefrontHref(btn.href, site.slug, "#contact")}
+                    onClick={(e) => {
+                      if (isPreviewMode) e.preventDefault();
+                    }}
+                    style={btnStyle}
+                    className={`inline-flex items-center justify-center gap-2 font-bold shadow-sm transition hover:opacity-90 ${sizeCls} ${radBtnCls} ${
+                      isFull ? "w-full" : "w-fit"
+                    }`}
+                  >
+                    {isPreviewMode && onInlineUpdateWidget ? (
+                      <InlineEditableText
+                        as="span"
+                        editable
+                        value={btn.text}
+                        onChange={(val) => {
+                          const next = buttonItems.map((b, i) => (i === idx ? { ...b, text: val } : b));
+                          updateBtnList(next);
+                        }}
+                      />
+                    ) : (
+                      <span>{btn.text}</span>
+                    )}
+                    <ArrowRight className="h-4 w-4 shrink-0" />
+                  </SmartLink>
+                  {isPreviewMode && onInlineUpdateWidget && (
+                    <button
+                      type="button"
+                      title="Delete this button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const next = buttonItems.filter((_, i) => i !== idx);
+                        if (next.length === 0) {
+                          onDeleteBlock?.(node.id);
+                        } else {
+                          updateBtnList(next);
+                        }
+                      }}
+                      className="absolute -right-2 -top-2 z-20 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white opacity-0 shadow transition-opacity group-hover/btn:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {isPreviewMode && onInlineUpdateWidget && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateBtnList([
+                    ...buttonItems,
+                    {
+                      id: `btn-${buttonItems.length + 1}-${Date.now().toString(36)}`,
+                      text: `Button ${buttonItems.length + 1}`,
+                      href: "#contact",
+                      variant: buttonItems.length % 2 === 1 ? "outline" : "solid",
+                      fullWidth: false,
+                    },
+                  ]);
+                }}
+                className="inline-flex h-9 items-center gap-1 rounded-full border border-dashed border-blue-500/60 bg-blue-500/5 px-3 text-xs font-semibold text-blue-600 hover:bg-blue-500/15"
+                title="Add another button side-by-side"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Button
+              </button>
+            )}
           </div>
         );
+      }
 
       case "cta":
         return (
@@ -602,21 +821,45 @@ export function StorefrontRenderer({
           >
             <div className="flex flex-col gap-4 @2xl:flex-row @2xl:items-center @2xl:justify-between">
               <div className="space-y-1.5">
-                <h2 className="text-2xl font-black tracking-tight">
-                  {s.heading || "Ready to take the next step?"}
-                </h2>
-                {s.body && <p className="text-sm opacity-90">{s.body}</p>}
+                <InlineEditableText
+                  as="h2"
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={s.heading || "Ready to take the next step?"}
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                  className="text-2xl font-black tracking-tight"
+                />
+                {(s.body || (isPreviewMode && onInlineUpdateWidget)) && (
+                  <InlineEditableText
+                    as="p"
+                    multiline
+                    richText
+                    editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                    value={s.body || ""}
+                    placeholder="Click to add supporting description..."
+                    onChange={(val) => onInlineUpdateWidget?.(node.id, { body: val })}
+                    className="text-sm opacity-90"
+                  />
+                )}
               </div>
-              <a
+              <SmartLink
                 href={resolveStorefrontHref(s.buttonHref, site.slug, "#contact")}
                 onClick={(e) => {
                   if (isPreviewMode) e.preventDefault();
                 }}
                 className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-white px-6 text-sm font-bold text-slate-950 shadow-md transition hover:bg-slate-100"
               >
-                {s.buttonText || "Claim Offer"}
+                {isPreviewMode && onInlineUpdateWidget ? (
+                  <InlineEditableText
+                    as="span"
+                    editable
+                    value={s.buttonText || "Claim Offer"}
+                    onChange={(val) => onInlineUpdateWidget(node.id, { buttonText: val })}
+                  />
+                ) : (
+                  <span>{s.buttonText || "Claim Offer"}</span>
+                )}
                 <ArrowRight className="h-4 w-4" />
-              </a>
+              </SmartLink>
             </div>
           </section>
         );
@@ -626,6 +869,285 @@ export function StorefrontRenderer({
 
       case "spacer":
         return <div style={{ height: `${s.height ?? 32}px` }} className="w-full" />;
+
+      case "video": {
+        const rawUrl = s.videoUrl || "";
+        const youtubeMatch = rawUrl.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+        const embedUrl = youtubeMatch ? `https://www.youtube.com/embed/${youtubeMatch[1]}` : rawUrl;
+        return (
+          <div style={styleObj} className={`overflow-hidden border border-border/70 bg-card shadow-sm ${radCls} ${padCls}`}>
+            {embedUrl ? (
+              <div className="aspect-video w-full">
+                <iframe
+                  src={embedUrl}
+                  title={s.heading || "Embedded video"}
+                  className="h-full w-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              </div>
+            ) : (
+              <div className="flex aspect-video w-full items-center justify-center bg-muted/40 text-xs text-muted-foreground">
+                Add a YouTube or video URL in the Inspector
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case "pricing": {
+        const plans =
+          s.pricingPlans && s.pricingPlans.length > 0
+            ? s.pricingPlans
+            : [
+                {
+                  name: "Starter",
+                  price: "₹999",
+                  description: "Essential package for individuals",
+                  features: ["Core access", "Email support"],
+                  ctaText: "Get Started",
+                },
+                {
+                  name: "Pro",
+                  price: "₹2,499",
+                  description: "Best for growing teams",
+                  features: ["Everything in Starter", "Priority support", "Customizations"],
+                  ctaText: "Choose Pro",
+                  highlighted: true,
+                },
+              ];
+        const gridColsCls =
+          plans.length === 1
+            ? "grid-cols-1"
+            : plans.length === 2
+              ? "grid-cols-1 @2xl:grid-cols-2"
+              : "grid-cols-1 @2xl:grid-cols-2 @4xl:grid-cols-3";
+        const updatePlans = (next: typeof plans) => {
+          onInlineUpdateWidget?.(node.id, { pricingPlans: next });
+        };
+
+        return (
+          <section style={styleObj} className={`space-y-4 ${padCls} ${radCls}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {(s.heading || (isPreviewMode && onInlineUpdateWidget)) && (
+                <InlineEditableText
+                  as="h2"
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={s.heading || "Choose Your Plan"}
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                  className="text-2xl font-extrabold tracking-tight"
+                />
+              )}
+              {isPreviewMode && onInlineUpdateWidget && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    updatePlans([
+                      ...plans,
+                      {
+                        name: `Plan ${plans.length + 1}`,
+                        price: "₹1,499",
+                        description: "Describe what is included",
+                        features: ["Feature 1", "Feature 2"],
+                        ctaText: "Select Plan",
+                      },
+                    ]);
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-dashed border-blue-500/60 bg-blue-500/5 px-3 text-xs font-semibold text-blue-600 hover:bg-blue-500/15"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Plan
+                </button>
+              )}
+            </div>
+            <div className={`grid gap-4 ${gridColsCls}`}>
+              {plans.map((plan, idx) => (
+                <div
+                  key={`${plan.name}-${idx}`}
+                  className={`group/plan relative flex flex-col justify-between rounded-2xl border p-5 ${
+                    plan.highlighted ? "border-primary bg-primary/5 shadow-md" : "border-border/70 bg-card"
+                  }`}
+                >
+                  {isPreviewMode && onInlineUpdateWidget && plans.length > 1 && (
+                    <button
+                      type="button"
+                      title="Delete plan"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        updatePlans(plans.filter((_, i) => i !== idx));
+                      }}
+                      className="absolute right-3 top-3 flex h-6 w-6 items-center justify-center rounded-full bg-rose-600 text-white opacity-0 shadow transition-opacity group-hover/plan:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  <div>
+                    <InlineEditableText
+                      as="h3"
+                      editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                      value={plan.name}
+                      onChange={(val) =>
+                        updatePlans(plans.map((p, i) => (i === idx ? { ...p, name: val } : p)))
+                      }
+                      className="text-base font-bold"
+                    />
+                    <div className="mt-1 text-2xl font-black" style={{ color: accent }}>
+                      <InlineEditableText
+                        as="span"
+                        editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                        value={plan.price}
+                        onChange={(val) =>
+                          updatePlans(plans.map((p, i) => (i === idx ? { ...p, price: val } : p)))
+                        }
+                      />
+                    </div>
+                    {(plan.description || (isPreviewMode && onInlineUpdateWidget)) && (
+                      <InlineEditableText
+                        as="p"
+                        multiline
+                        editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                        value={plan.description || ""}
+                        placeholder="Add plan summary..."
+                        onChange={(val) =>
+                          updatePlans(
+                            plans.map((p, i) => (i === idx ? { ...p, description: val } : p))
+                          )
+                        }
+                        className="mt-1.5 text-xs text-muted-foreground"
+                      />
+                    )}
+                    {plan.features && plan.features.length > 0 && (
+                      <ul className="mt-3 space-y-1.5 text-xs">
+                        {plan.features.map((feat, fIdx) => (
+                          <li key={fIdx} className="flex items-center gap-1.5">
+                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: accent }} />
+                            {feat}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <SmartLink
+                    href={resolveStorefrontHref(s.buttonHref, site.slug, "#contact")}
+                    onClick={(e) => {
+                      if (isPreviewMode) e.preventDefault();
+                    }}
+                    className="mt-4 inline-flex items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold text-white"
+                    style={{ backgroundColor: accent }}
+                  >
+                    {isPreviewMode && onInlineUpdateWidget ? (
+                      <InlineEditableText
+                        as="span"
+                        editable
+                        value={plan.ctaText || "Select Plan"}
+                        onChange={(val) =>
+                          updatePlans(plans.map((p, i) => (i === idx ? { ...p, ctaText: val } : p)))
+                        }
+                      />
+                    ) : (
+                      <span>{plan.ctaText || "Select Plan"}</span>
+                    )}
+                  </SmartLink>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      }
+
+      case "booking":
+        return (
+          <section style={styleObj} className={`rounded-2xl border border-border/70 bg-card p-6 shadow-sm ${radCls} ${padCls}`}>
+            <InlineEditableText
+              as="h2"
+              editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+              value={s.heading || "Book an Appointment"}
+              onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+              className="text-xl font-bold"
+            />
+            <InlineEditableText
+              as="p"
+              multiline
+              richText
+              editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+              value={s.subheadline || "Select a service and preferred time slot to confirm your booking."}
+              onChange={(val) => onInlineUpdateWidget?.(node.id, { subheadline: val })}
+              className="mt-1 text-sm text-muted-foreground"
+            />
+            <div className="mt-4 flex flex-wrap gap-3">
+              <SmartLink
+                href={resolveStorefrontHref(s.buttonHref, site.slug, "#services")}
+                onClick={(e) => {
+                  if (isPreviewMode) e.preventDefault();
+                }}
+                className="inline-flex items-center rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
+                style={{ backgroundColor: accent }}
+              >
+                {isPreviewMode && onInlineUpdateWidget ? (
+                  <InlineEditableText
+                    as="span"
+                    editable
+                    value={s.buttonText || "View Available Slots"}
+                    onChange={(val) => onInlineUpdateWidget(node.id, { buttonText: val })}
+                  />
+                ) : (
+                  <span>{s.buttonText || "View Available Slots"}</span>
+                )}
+              </SmartLink>
+            </div>
+          </section>
+        );
+
+      case "payment":
+        return (
+          <div style={styleObj} className={`${radCls} ${padCls}`}>
+            <PublicPaymentWidget
+              slug={site.slug}
+              accent={accent}
+              defaultAmountInr={s.paymentAmount}
+              heading={s.heading || "Quick Payment"}
+              description={s.paymentDescription || s.subheadline || "Pay securely via UPI, QR Code, or Razorpay."}
+              isPreview={isPreviewMode}
+            />
+          </div>
+        );
+
+      case "social": {
+        const links = s.socialLinks && s.socialLinks.length > 0 ? s.socialLinks : [];
+        return (
+          <div style={styleObj} className={`flex flex-wrap items-center gap-2.5 ${padCls} ${radCls}`}>
+            {links.length > 0 ? (
+              links.map((item, idx) => (
+                <a
+                  key={`${item.platform}-${idx}`}
+                  href={item.url || "#"}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={item.platform}
+                  onClick={(e) => {
+                    if (isPreviewMode) e.preventDefault();
+                  }}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border/70 bg-card shadow-2xs transition hover:scale-105 hover:bg-muted"
+                >
+                  <SocialBrandIcon platform={item.platform} className="h-5 w-5" />
+                </a>
+              ))
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                Social icons are managed inside the Footer Customizer
+              </span>
+            )}
+          </div>
+        );
+      }
+
+      case "navbar":
+      case "footer":
+        return (
+          <div style={styleObj} className={`rounded-xl border border-dashed border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground ${padCls}`}>
+            {node.widgetType === "navbar" ? "Navigation Bar (configured in Theme & Navbar)" : "Footer Section (configured in Theme & Footer)"}
+          </div>
+        );
 
       case "hero":
         return (
@@ -637,35 +1159,182 @@ export function StorefrontRenderer({
               >
                 <Sparkles className="h-3.5 w-3.5" /> {industryCfg.name}
               </div>
-              <h1 className="text-2xl font-black tracking-tight @lg:text-3xl @3xl:text-5xl leading-[1.1]">
-                {s.heading || site.sections.hero.headline}
-              </h1>
-              <p className="text-sm leading-6 text-muted-foreground @xl:text-base @xl:leading-7">
-                {s.subheadline || site.sections.hero.subheadline}
-              </p>
-              <div className="flex flex-wrap gap-3 pt-1">
-                <a
-                  href={resolveStorefrontHref("#contact", site.slug)}
-                  onClick={(e) => {
-                    if (isPreviewMode) e.preventDefault();
-                  }}
-                  className="inline-flex h-10 items-center rounded-full px-5 text-xs font-semibold text-white shadow-md transition hover:opacity-95 @xl:h-11 @xl:px-6 @xl:text-sm"
-                  style={{ backgroundColor: accent }}
-                >
-                  {s.buttonText || site.sections.hero.ctaText}
-                </a>
-                {site.sections.showServices && (
-                  <a
-                    href={resolveStorefrontHref("#services", site.slug)}
-                    onClick={(e) => {
-                      if (isPreviewMode) e.preventDefault();
-                    }}
-                    className="inline-flex h-10 items-center rounded-full border border-border bg-background/70 px-5 text-xs font-medium hover:bg-muted @xl:h-11 @xl:px-6 @xl:text-sm"
-                  >
-                    Explore {industryCfg.terminology.servicePlural}
-                  </a>
-                )}
-              </div>
+              <InlineEditableText
+                as="h1"
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={s.heading || site.sections.hero.headline}
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                className="text-2xl font-black tracking-tight @lg:text-3xl @3xl:text-5xl leading-[1.1]"
+              />
+              <InlineEditableText
+                as="p"
+                multiline
+                richText
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={s.subheadline || site.sections.hero.subheadline}
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { subheadline: val })}
+                className="text-sm leading-6 text-muted-foreground @xl:text-base @xl:leading-7"
+              />
+              {(() => {
+                const heroButtons = s.buttons
+                  ? s.buttons
+                  : [
+                      {
+                        id: "hero-primary",
+                        text: s.buttonText || site.sections.hero.ctaText,
+                        href: s.buttonHref || "#contact",
+                        variant: "solid" as const,
+                      },
+                      ...(site.sections.showServices
+                        ? [
+                            {
+                              id: "hero-secondary",
+                              text: `Explore ${industryCfg.terminology.servicePlural}`,
+                              href: "#services",
+                              variant: "outline" as const,
+                            },
+                          ]
+                        : []),
+                    ];
+
+                return (
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    {heroButtons.map((hb, idx) => (
+                      <div key={hb.id || idx} className="group/hbtn relative inline-flex">
+                        <SmartLink
+                          href={resolveStorefrontHref(hb.href, site.slug)}
+                          onClick={(e) => {
+                            if (isPreviewMode) e.preventDefault();
+                          }}
+                          className="inline-flex h-10 items-center rounded-full px-5 text-xs font-semibold shadow-sm transition hover:opacity-95 @xl:h-11 @xl:px-6 @xl:text-sm"
+                          style={
+                            hb.variant === "outline"
+                              ? { border: "1px solid var(--border)", backgroundColor: "transparent" }
+                              : { backgroundColor: accent, color: "#ffffff" }
+                          }
+                        >
+                          {isPreviewMode && onInlineUpdateWidget ? (
+                            <InlineEditableText
+                              as="span"
+                              editable
+                              value={hb.text}
+                              onChange={(val) => {
+                                const next = heroButtons.map((b, i) => (i === idx ? { ...b, text: val } : b));
+                                onInlineUpdateWidget(node.id, { buttons: next });
+                              }}
+                            />
+                          ) : (
+                            <span>{hb.text}</span>
+                          )}
+                        </SmartLink>
+                        {isPreviewMode && onInlineUpdateWidget && (
+                          <div className="absolute -right-2 -top-2 z-20 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/hbtn:opacity-100">
+                            <button
+                              type="button"
+                              title={`Edit link (${hb.href || "#contact"})`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingHeroBtnLinkIdx((cur) => (cur === idx ? null : idx));
+                              }}
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-white shadow hover:bg-blue-700"
+                            >
+                              <Link2 className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete hero button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const next = heroButtons.filter((_, i) => i !== idx);
+                                onInlineUpdateWidget(node.id, { buttons: next });
+                                setEditingHeroBtnLinkIdx(null);
+                              }}
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
+                        {isPreviewMode && onInlineUpdateWidget && editingHeroBtnLinkIdx === idx && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute left-0 top-full z-30 mt-2 w-64 rounded-xl border border-border bg-card p-2.5 text-foreground shadow-xl"
+                          >
+                            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                              Button Hyperlink Target
+                            </p>
+                            <input
+                              type="text"
+                              value={hb.href}
+                              onChange={(e) => {
+                                const next = heroButtons.map((b, i) =>
+                                  i === idx ? { ...b, href: e.target.value } : b
+                                );
+                                onInlineUpdateWidget(node.id, { buttons: next });
+                              }}
+                              placeholder="#contact, /courses, https://..."
+                              className="h-8 w-full rounded-lg border border-border bg-background px-2 text-xs"
+                            />
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {[
+                                { label: "Contact", href: "#contact" },
+                                { label: "Services", href: "#services" },
+                                { label: "Courses", href: "/courses" },
+                                { label: "About", href: "/about" },
+                                { label: "Sign Up", href: "/learn/sign-up" },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.href}
+                                  type="button"
+                                  onClick={() => {
+                                    const next = heroButtons.map((b, i) =>
+                                      i === idx ? { ...b, href: preset.href } : b
+                                    );
+                                    onInlineUpdateWidget(node.id, { buttons: next });
+                                  }}
+                                  className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium hover:bg-primary/15 hover:text-primary"
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setEditingHeroBtnLinkIdx(null)}
+                                className="ml-auto rounded-md bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground"
+                              >
+                                Done
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    {isPreviewMode && onInlineUpdateWidget && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onInlineUpdateWidget(node.id, {
+                            buttons: [
+                              ...heroButtons,
+                              {
+                                id: `hero-btn-${heroButtons.length + 1}-${Date.now().toString(36)}`,
+                                text: "New Button",
+                                href: "#contact",
+                                variant: heroButtons.length % 2 === 1 ? "outline" : "solid",
+                              },
+                            ],
+                          });
+                        }}
+                        className="inline-flex h-9 items-center gap-1 rounded-full border border-dashed border-blue-500/60 bg-blue-500/5 px-3 text-xs font-semibold text-blue-600 hover:bg-blue-500/15"
+                        title="Add button side-by-side"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Button
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
               <div className="flex flex-wrap gap-4 pt-1 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Instant Inquiry & Booking
@@ -699,15 +1368,222 @@ export function StorefrontRenderer({
               <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>
                 About Us
               </p>
-              <h2 className="text-xl font-bold tracking-tight @xl:text-3xl">
-                {s.heading || site.sections.about.title}
-              </h2>
-              <p className="text-sm leading-6 text-muted-foreground @xl:text-base @xl:leading-7">
-                {s.body || site.sections.about.body}
-              </p>
+              <InlineEditableText
+                as="h2"
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={s.heading || site.sections.about.title}
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                className="text-xl font-bold tracking-tight @xl:text-3xl"
+              />
+              <InlineEditableText
+                as="p"
+                multiline
+                richText
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={s.body || site.sections.about.body}
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { body: val })}
+                className="text-sm leading-6 text-muted-foreground @xl:text-base @xl:leading-7"
+              />
             </div>
           </section>
         );
+
+      case "courses": {
+        const courseList = site.courses ?? [];
+        const coursesHref = `/site/${site.slug}/courses`;
+        const studentSignUpHref = `/learn/sign-up?next=${encodeURIComponent(coursesHref)}`;
+        const studentLoginHref = `/learn/sign-in?next=${encodeURIComponent(coursesHref)}`;
+        return (
+          <section id="courses" style={styleObj} className={`space-y-6 ${padCls}`}>
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>
+                  LMS & Online Courses
+                </p>
+                <InlineEditableText
+                  as="h2"
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={s.heading || "Featured Courses & Cohorts"}
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                  className="text-xl font-extrabold tracking-tight @xl:text-3xl"
+                />
+                <InlineEditableText
+                  as="p"
+                  multiline
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={
+                    s.subheadline ||
+                    "Learn step-by-step with video modules, downloadable resources, and Startify student access."
+                  }
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { subheadline: val })}
+                  className="text-xs text-muted-foreground @xl:text-sm"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <SmartLink
+                  href={studentSignUpHref}
+                  onClick={(e) => {
+                    if (isPreviewMode) e.preventDefault();
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3.5 text-xs font-semibold hover:bg-muted"
+                >
+                  <UserPlus className="h-3.5 w-3.5" style={{ color: accent }} />
+                  Student Sign Up
+                </SmartLink>
+                <SmartLink
+                  href={studentLoginHref}
+                  onClick={(e) => {
+                    if (isPreviewMode) e.preventDefault();
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3.5 text-xs font-semibold hover:bg-muted"
+                >
+                  <GraduationCap className="h-3.5 w-3.5" style={{ color: accent }} />
+                  Student Login
+                </SmartLink>
+                <SmartLink
+                  href={coursesHref}
+                  onClick={(e) => {
+                    if (isPreviewMode) e.preventDefault();
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                  style={{ backgroundColor: accent }}
+                >
+                  All Courses
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </SmartLink>
+              </div>
+            </div>
+
+            {courseList.length === 0 ? (
+              <Card className="border-dashed border-border/70 p-8 text-center text-sm text-muted-foreground">
+                Publish courses inside <strong>Courses (LMS)</strong> in your dashboard to showcase them live here.
+              </Card>
+            ) : (
+              <div className="grid gap-5 @xl:grid-cols-2 @4xl:grid-cols-3">
+                {courseList.map((course) => {
+                  const effectiveMinor =
+                    typeof course.discountedPriceMinor === "number"
+                      ? course.discountedPriceMinor
+                      : course.priceMinor;
+                  const hasDiscount =
+                    typeof course.discountedPriceMinor === "number" &&
+                    course.discountedPriceMinor < course.priceMinor;
+                  const detailHref = `/site/${site.slug}/courses/${course.slug || course.id}`;
+
+                  return (
+                    <Card
+                      key={course.id}
+                      className="group flex flex-col overflow-hidden rounded-2xl border-border/70 bg-card/90 p-0 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
+                    >
+                      <SmartLink
+                        href={detailHref}
+                        target={isPreviewMode ? "_blank" : undefined}
+                        onClick={(e) => {
+                          if (isPreviewMode) e.stopPropagation();
+                        }}
+                        className="relative block aspect-[16/9] w-full overflow-hidden bg-muted"
+                      >
+                        {course.thumbnailUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={course.thumbnailUrl}
+                            alt={course.title}
+                            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-full items-center justify-center"
+                            style={{ backgroundColor: `${accent}15`, color: accent }}
+                          >
+                            <GraduationCap className="h-10 w-10" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-transparent to-transparent" />
+                        <Badge className="absolute left-3 top-3 bg-background/90 text-foreground backdrop-blur">
+                          {course.level}
+                        </Badge>
+                        {course.category && (
+                          <Badge className="absolute right-3 top-3 bg-slate-900/80 text-white backdrop-blur">
+                            {course.category}
+                          </Badge>
+                        )}
+                        <span
+                          className="absolute bottom-3 right-3 rounded-full px-3 py-1 text-xs font-bold text-white shadow"
+                          style={{ backgroundColor: accent }}
+                        >
+                          {effectiveMinor === 0
+                            ? "Free"
+                            : formatMoney(effectiveMinor, course.currency || site.currency)}
+                        </span>
+                      </SmartLink>
+
+                      <CardContent className="flex flex-1 flex-col justify-between gap-4 p-5">
+                        <div className="space-y-2">
+                          <SmartLink
+                            href={detailHref}
+                            target={isPreviewMode ? "_blank" : undefined}
+                            onClick={(e) => {
+                              if (isPreviewMode) e.stopPropagation();
+                            }}
+                            className="hover:underline"
+                          >
+                            <h3 className="line-clamp-2 text-base font-bold leading-snug @xl:text-lg">
+                              {course.title}
+                            </h3>
+                          </SmartLink>
+                          {course.subtitle && (
+                            <p className="line-clamp-2 text-xs text-muted-foreground">{course.subtitle}</p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-muted-foreground">
+                            <span>By {course.instructorName}</span>
+                            <span className="inline-flex items-center gap-1">
+                              <BookOpen className="h-3 w-3" />
+                              {course.totalLessons} lessons
+                            </span>
+                            {course.durationText && (
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="h-3 w-3" />
+                                {course.durationText}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-border/60 pt-3">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-sm font-extrabold">
+                              {effectiveMinor === 0
+                                ? "Free"
+                                : formatMoney(effectiveMinor, course.currency || site.currency)}
+                            </span>
+                            {hasDiscount && (
+                              <span className="text-[11px] text-muted-foreground line-through">
+                                {formatMoney(course.priceMinor, course.currency || site.currency)}
+                              </span>
+                            )}
+                          </div>
+                          <SmartLink
+                            href={detailHref}
+                            target={isPreviewMode ? "_blank" : undefined}
+                            onClick={(e) => {
+                              if (isPreviewMode) e.stopPropagation();
+                            }}
+                            className="inline-flex h-8 items-center rounded-full px-3.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-90"
+                            style={{ backgroundColor: accent }}
+                          >
+                            Enroll Now
+                          </SmartLink>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      }
 
       case "services":
         return (
@@ -716,14 +1592,25 @@ export function StorefrontRenderer({
               <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>
                 Catalog
               </p>
-              <h2 className="text-xl font-extrabold tracking-tight @xl:text-3xl">
-                {s.heading || site.sections.servicesTitle || `${industryCfg.terminology.servicePlural} & Pricing`}
-              </h2>
-              <p className="text-xs text-muted-foreground @xl:text-sm">
-                {s.subheadline ||
+              <InlineEditableText
+                as="h2"
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={s.heading || site.sections.servicesTitle || `${industryCfg.terminology.servicePlural} & Pricing`}
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                className="text-xl font-extrabold tracking-tight @xl:text-3xl"
+              />
+              <InlineEditableText
+                as="p"
+                multiline
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={
+                  s.subheadline ||
                   site.sections.servicesSubtitle ||
-                  "Explore curated programs, one-time bookings, and flexible subscription plans."}
-              </p>
+                  "Explore curated programs, one-time bookings, and flexible subscription plans."
+                }
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { subheadline: val })}
+                className="text-xs text-muted-foreground @xl:text-sm"
+              />
             </div>
 
             {site.services.length === 0 ? (
@@ -833,9 +1720,13 @@ export function StorefrontRenderer({
       case "gallery":
         return (
           <section id="gallery" style={styleObj} className={`space-y-5 ${padCls}`}>
-            <h2 className="text-xl font-extrabold tracking-tight @xl:text-2xl">
-              {s.heading || "Gallery"}
-            </h2>
+            <InlineEditableText
+              as="h2"
+              editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+              value={s.heading || "Gallery"}
+              onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+              className="text-xl font-extrabold tracking-tight @xl:text-2xl"
+            />
             {site.sections.gallery.length === 0 ? (
               <Card className="border-dashed border-border/70 p-6 text-center text-xs text-muted-foreground">
                 Select this block to add Unsplash stock photos or upload your own.
@@ -863,9 +1754,13 @@ export function StorefrontRenderer({
       case "testimonials":
         return (
           <section id="reviews" style={styleObj} className={`space-y-6 ${padCls}`}>
-            <h2 className="text-xl font-extrabold tracking-tight @xl:text-2xl">
-              {s.heading || "Client Stories"}
-            </h2>
+            <InlineEditableText
+              as="h2"
+              editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+              value={s.heading || "Client Stories"}
+              onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+              className="text-xl font-extrabold tracking-tight @xl:text-2xl"
+            />
             {site.sections.testimonials.length === 0 ? (
               <Card className="border-dashed border-border/70 p-6 text-center text-xs text-muted-foreground">
                 Select this block to add client testimonials & star ratings.
@@ -890,6 +1785,7 @@ export function StorefrontRenderer({
                 ))}
               </div>
             )}
+            <PublicReviewsSection slug={site.slug} accent={accent} isPreview={isPreviewMode} />
           </section>
         );
 
@@ -900,11 +1796,22 @@ export function StorefrontRenderer({
               <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>
                 FAQ
               </p>
-              <h2 className="text-xl font-extrabold tracking-tight @xl:text-3xl">
-                {s.heading || "Frequently Asked Questions"}
-              </h2>
-              {s.subheadline && (
-                <p className="text-xs text-muted-foreground @xl:text-sm">{s.subheadline}</p>
+              <InlineEditableText
+                as="h2"
+                editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                value={s.heading || "Frequently Asked Questions"}
+                onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                className="text-xl font-extrabold tracking-tight @xl:text-3xl"
+              />
+              {(s.subheadline || (isPreviewMode && onInlineUpdateWidget)) && (
+                <InlineEditableText
+                  as="p"
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={s.subheadline || ""}
+                  placeholder="Click to add FAQ subtitle..."
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { subheadline: val })}
+                  className="text-xs text-muted-foreground @xl:text-sm"
+                />
               )}
             </div>
             {site.sections.faqs.length === 0 ? (
@@ -942,12 +1849,24 @@ export function StorefrontRenderer({
                 <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>
                   Visit & Connect
                 </p>
-                <h2 className="mt-1 text-2xl font-extrabold tracking-tight @xl:text-3xl">
-                  {s.heading || "Get in Touch"}
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Send an inquiry or booking request directly to {site.branding.businessName}.
-                </p>
+                <InlineEditableText
+                  as="h2"
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={s.heading || "Get in Touch"}
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                  className="mt-1 text-2xl font-extrabold tracking-tight @xl:text-3xl"
+                />
+                <InlineEditableText
+                  as="p"
+                  multiline
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={
+                    s.subheadline ||
+                    `Send an inquiry or booking request directly to ${site.branding.businessName}.`
+                  }
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { subheadline: val })}
+                  className="mt-1 text-sm text-muted-foreground"
+                />
               </div>
 
               <div className="space-y-3 text-sm">
@@ -1225,14 +2144,27 @@ export function StorefrontRenderer({
     );
   }
 
+  const headerButtons: NavbarButtonItem[] = navbar.buttons
+    ? navbar.buttons
+    : navbar.showCta !== false && navbar.ctaLabel?.trim()
+      ? [{ id: "cta-primary", label: navbar.ctaLabel, href: navbar.ctaHref || "#contact", variant: "solid" }]
+      : [];
+
+  const { setNodeRef: setNavbarDropRef, isOver: isNavbarOver } = useDroppable({
+    id: "navbar-drop",
+    data: { kind: "navbar" },
+    disabled: !isPreviewMode,
+  });
+
   return (
     <div
-      className={`@container ${
+      className={`@container relative overflow-x-clip ${
         isDark ? "dark bg-slate-950 text-slate-50" : "bg-slate-50 text-slate-950"
       } min-h-full transition-colors duration-200 ${fontClass}`}
     >
-      {/* Customizable Responsive Top Navbar (Container-Query Responsive + Shadcn Sheet) */}
+      {/* Customizable Responsive Top Navbar (Container-Query Responsive + Scoped Drawer) */}
       <div
+        ref={setNavbarDropRef}
         onClick={(e) => {
           if (isPreviewMode) {
             e.stopPropagation();
@@ -1242,7 +2174,11 @@ export function StorefrontRenderer({
         className={
           isPreviewMode
             ? `relative cursor-pointer ${
-                selectedBlock === "navbar" ? "ring-2 ring-blue-500" : "hover:ring-1 hover:ring-sky-400/70"
+                isNavbarOver
+                  ? "ring-2 ring-emerald-500"
+                  : selectedBlock === "navbar"
+                    ? "ring-2 ring-blue-500"
+                    : "hover:ring-1 hover:ring-sky-400/70"
               }`
             : ""
         }
@@ -1288,7 +2224,7 @@ export function StorefrontRenderer({
 
             <nav className="hidden items-center gap-5 text-xs font-medium text-muted-foreground @3xl:flex">
               {navbar.links.map((item) => (
-                <a
+                <SmartLink
                   key={item.id}
                   href={resolveStorefrontHref(item.href, site.slug)}
                   onClick={(e) => {
@@ -1297,7 +2233,7 @@ export function StorefrontRenderer({
                   className="transition-colors hover:text-foreground"
                 >
                   {item.label}
-                </a>
+                </SmartLink>
               ))}
             </nav>
 
@@ -1317,111 +2253,315 @@ export function StorefrontRenderer({
                 </button>
               )}
 
-              <a
-                href={resolveStorefrontHref("#contact", site.slug)}
-                onClick={(e) => {
-                  if (isPreviewMode) e.preventDefault();
-                }}
-                className="hidden h-9 items-center rounded-full px-4 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 @3xl:inline-flex"
-                style={{ backgroundColor: accent }}
-              >
-                {navbar.ctaLabel}
-              </a>
+              {(site.courses?.length ?? 0) > 0 &&
+                !headerButtons.some((b) => b.href.includes("/learn")) && (
+                  <SmartLink
+                    href={`/learn/sign-up?next=${encodeURIComponent(`/site/${site.slug}/courses`)}`}
+                    onClick={(e) => {
+                      if (isPreviewMode) e.preventDefault();
+                    }}
+                    className="hidden h-9 items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3.5 text-xs font-semibold text-foreground transition hover:bg-muted @lg:inline-flex"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" style={{ color: accent }} />
+                    Student Sign Up
+                  </SmartLink>
+                )}
 
-              {/* Mobile / Tablet Hamburger Sheet */}
-              <div className="@3xl:hidden" onClick={(e) => e.stopPropagation()}>
-                <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-                  <SheetTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon-sm"
-                        aria-label="Open navigation menu"
-                        className="h-8 w-8 rounded-lg"
-                      />
+              {headerButtons.map((btn, idx) => (
+                <div key={btn.id || idx} className="group/hdrbtn relative hidden @lg:inline-flex">
+                  <SmartLink
+                    href={resolveStorefrontHref(btn.href, site.slug)}
+                    onClick={(e) => {
+                      if (isPreviewMode) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onSelectBlock?.("navbar");
+                      }
+                    }}
+                    className="inline-flex h-9 items-center rounded-full px-4 text-xs font-semibold shadow-sm transition hover:opacity-90"
+                    style={
+                      btn.variant === "outline"
+                        ? { border: `1.5px solid ${accent}`, color: accent, backgroundColor: "transparent" }
+                        : { backgroundColor: accent, color: "#ffffff" }
                     }
                   >
+                    {isPreviewMode && onUpdateNavbar ? (
+                      <InlineEditableText
+                        as="span"
+                        editable
+                        value={btn.label}
+                        onChange={(val) => {
+                          const next = headerButtons.map((b, i) => (i === idx ? { ...b, label: val } : b));
+                          onUpdateNavbar({ buttons: next });
+                        }}
+                      />
+                    ) : (
+                      <span>{btn.label}</span>
+                    )}
+                  </SmartLink>
+                  {isPreviewMode && onUpdateNavbar && (
+                    <button
+                      type="button"
+                      title="Delete header button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const next = headerButtons.filter((_, i) => i !== idx);
+                        onUpdateNavbar({
+                          buttons: next,
+                          showCta: next.length > 0,
+                        });
+                      }}
+                      className="absolute -right-1.5 -top-1.5 z-20 flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-white opacity-0 shadow transition-opacity group-hover/hdrbtn:opacity-100"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {isPreviewMode && onUpdateNavbar && (
+                <button
+                  type="button"
+                  title="Add header button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateNavbar({
+                      showCta: true,
+                      buttons: [
+                        ...headerButtons,
+                        {
+                          id: `hdr-${headerButtons.length + 1}-${Date.now().toString(36)}`,
+                          label: headerButtons.length === 0 ? "Book Now" : "Contact",
+                          href: "#contact",
+                          variant: headerButtons.length % 2 === 1 ? "outline" : "solid",
+                        },
+                      ],
+                    });
+                  }}
+                  className="hidden h-8 items-center gap-1 rounded-full border border-dashed border-blue-500/60 bg-blue-500/5 px-2.5 text-[11px] font-semibold text-blue-600 hover:bg-blue-500/15 @lg:inline-flex"
+                >
+                  <Plus className="h-3 w-3" /> Btn
+                </button>
+              )}
+
+              {/* Mobile / Tablet Hamburger Trigger */}
+              <div className="@3xl:hidden" onClick={(e) => e.stopPropagation()}>
+                {isPreviewMode ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Open navigation menu"
+                    onClick={() => setSheetOpen(true)}
+                    className="h-8 w-8 rounded-lg"
+                  >
                     <Menu className="h-4 w-4" />
-                  </SheetTrigger>
-                  <SheetContent side="right" className="w-72 sm:max-w-xs">
-                    <SheetHeader className="border-b border-border/60 pb-4">
-                      <SheetTitle className="flex items-center gap-2.5 text-left">
-                        <span
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-black text-white"
-                          style={{ backgroundColor: accent }}
-                        >
-                          {site.branding.businessName.slice(0, 1).toUpperCase()}
-                        </span>
-                        <span className="truncate text-sm font-bold">{site.branding.businessName}</span>
-                      </SheetTitle>
-                    </SheetHeader>
+                  </Button>
+                ) : (
+                  <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+                    <SheetTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon-sm"
+                          aria-label="Open navigation menu"
+                          className="h-8 w-8 rounded-lg"
+                        />
+                      }
+                    >
+                      <Menu className="h-4 w-4" />
+                    </SheetTrigger>
+                    <SheetContent side="right" className="w-72 sm:max-w-xs">
+                      <SheetHeader className="border-b border-border/60 pb-4">
+                        <SheetTitle className="flex items-center gap-2.5 text-left">
+                          {site.branding.logoUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={site.branding.logoUrl}
+                              alt={site.branding.businessName}
+                              className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-border"
+                            />
+                          ) : (
+                            <span
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-black text-white"
+                              style={{ backgroundColor: accent }}
+                            >
+                              {site.branding.businessName.slice(0, 1).toUpperCase()}
+                            </span>
+                          )}
+                          <span className="truncate text-sm font-bold">{site.branding.businessName}</span>
+                        </SheetTitle>
+                      </SheetHeader>
 
-                    <div className="flex flex-1 flex-col gap-2 px-4 py-4">
-                      {navbar.links.map((item) => (
-                        <a
-                          key={item.id}
-                          href={resolveStorefrontHref(item.href, site.slug)}
-                          onClick={(e) => {
-                            if (isPreviewMode) e.preventDefault();
-                            setSheetOpen(false);
-                          }}
-                          className="rounded-xl px-3 py-2.5 text-sm font-medium text-foreground transition hover:bg-muted"
-                        >
-                          {item.label}
-                        </a>
-                      ))}
-
-                      <div className="mt-auto space-y-2 border-t border-border/60 pt-4">
-                        {navbar.showThemeToggle && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="w-full justify-start"
-                            onClick={handleToggleTheme}
+                      <div className="flex flex-1 flex-col gap-2 px-4 py-4">
+                        {navbar.links.map((item) => (
+                          <SmartLink
+                            key={item.id}
+                            href={resolveStorefrontHref(item.href, site.slug)}
+                            onClick={() => setSheetOpen(false)}
+                            className="rounded-xl px-3 py-2.5 text-sm font-medium text-foreground transition hover:bg-muted"
                           >
-                            {isDark ? (
-                              <>
-                                <Sun className="mr-2 h-4 w-4 text-amber-400" /> Switch to Light Mode
-                              </>
-                            ) : (
-                              <>
-                                <Moon className="mr-2 h-4 w-4" /> Switch to Dark Mode
-                              </>
-                            )}
-                          </Button>
+                            {item.label}
+                          </SmartLink>
+                        ))}
+                        {(site.courses?.length ?? 0) > 0 && (
+                          <SmartLink
+                            href={`/learn/sign-up?next=${encodeURIComponent(`/site/${site.slug}/courses`)}`}
+                            onClick={() => setSheetOpen(false)}
+                            className="flex items-center gap-2 rounded-xl border border-border/60 px-3 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted"
+                          >
+                            <UserPlus className="h-4 w-4" style={{ color: accent }} />
+                            Student Sign Up / Portal
+                          </SmartLink>
                         )}
-                        <a
-                          href={resolveStorefrontHref("#contact", site.slug)}
-                          onClick={(e) => {
-                            if (isPreviewMode) e.preventDefault();
-                            setSheetOpen(false);
-                          }}
-                          className="inline-flex h-10 w-full items-center justify-center rounded-xl px-4 text-xs font-semibold text-white"
-                          style={{ backgroundColor: accent }}
-                        >
-                          {navbar.ctaLabel}
-                        </a>
+
+                        <div className="mt-auto space-y-2 border-t border-border/60 pt-4">
+                          {navbar.showThemeToggle && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="w-full justify-start"
+                              onClick={handleToggleTheme}
+                            >
+                              {isDark ? (
+                                <>
+                                  <Sun className="mr-2 h-4 w-4 text-amber-400" /> Switch to Light Mode
+                                </>
+                              ) : (
+                                <>
+                                  <Moon className="mr-2 h-4 w-4" /> Switch to Dark Mode
+                                </>
+                              )}
+                            </Button>
+                          )}
+                          {headerButtons.map((btn) => (
+                            <SmartLink
+                              key={btn.id}
+                              href={resolveStorefrontHref(btn.href, site.slug)}
+                              onClick={() => setSheetOpen(false)}
+                              className="inline-flex h-10 w-full items-center justify-center rounded-xl px-4 text-xs font-semibold"
+                              style={
+                                btn.variant === "outline"
+                                  ? { border: `1.5px solid ${accent}`, color: accent }
+                                  : { backgroundColor: accent, color: "#ffffff" }
+                              }
+                            >
+                              {btn.label}
+                            </SmartLink>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  </SheetContent>
-                </Sheet>
+                    </SheetContent>
+                  </Sheet>
+                )}
               </div>
             </div>
           </div>
         </header>
       </div>
 
+      {/* Scoped Mobile/Tablet Navigation Drawer inside Preview Frame */}
+      {isPreviewMode && sheetOpen && (
+        <div
+          className="absolute inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[1px]"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSheetOpen(false);
+          }}
+        >
+          <div
+            className="flex h-full w-72 max-w-[85%] flex-col border-l border-border bg-background text-foreground shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border/60 px-4 py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {site.branding.logoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={site.branding.logoUrl}
+                    alt={site.branding.businessName}
+                    className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-border"
+                  />
+                ) : (
+                  <span
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-black text-white"
+                    style={{ backgroundColor: accent }}
+                  >
+                    {site.branding.businessName.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="truncate text-sm font-bold">{site.branding.businessName}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Close navigation menu"
+                onClick={() => setSheetOpen(false)}
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-4">
+              {navbar.links.map((item) => (
+                <a
+                  key={item.id}
+                  href={resolveStorefrontHref(item.href, site.slug)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setSheetOpen(false);
+                  }}
+                  className="rounded-xl px-3 py-2.5 text-sm font-medium text-foreground transition hover:bg-muted"
+                >
+                  {item.label}
+                </a>
+              ))}
+
+              <div className="mt-auto space-y-2 border-t border-border/60 pt-4">
+                {navbar.showThemeToggle && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full justify-start"
+                    onClick={handleToggleTheme}
+                  >
+                    {isDark ? (
+                      <>
+                        <Sun className="mr-2 h-4 w-4 text-amber-400" /> Switch to Light Mode
+                      </>
+                    ) : (
+                      <>
+                        <Moon className="mr-2 h-4 w-4" /> Switch to Dark Mode
+                      </>
+                    )}
+                  </Button>
+                )}
+                {headerButtons.map((btn) => (
+                  <a
+                    key={btn.id}
+                    href={resolveStorefrontHref(btn.href, site.slug)}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setSheetOpen(false);
+                    }}
+                    className="inline-flex h-10 w-full items-center justify-center rounded-xl px-4 text-xs font-semibold"
+                    style={
+                      btn.variant === "outline"
+                        ? { border: `1.5px solid ${accent}`, color: accent }
+                        : { backgroundColor: accent, color: "#ffffff" }
+                    }
+                  >
+                    {btn.label}
+                  </a>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Recursive Layer-by-Layer Flexbox & Grid Canvas */}
       <main className="mx-auto max-w-6xl px-4 py-8 @lg:px-6 @lg:py-12">
-        {customPageTitle && (
-          <div className="mb-8 border-b border-border/60 pb-5">
-            <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>
-              {site.branding.businessName}
-            </p>
-            <h1 className="mt-1 text-3xl font-black tracking-tight @xl:text-4xl">{customPageTitle}</h1>
-          </div>
-        )}
         {renderTreeNode(tree.rootId, 0, 1)}
       </main>
 
@@ -1483,58 +2623,101 @@ export function StorefrontRenderer({
       >
         <footer className="border-t border-border/60 bg-card/50 px-4 py-10 @lg:px-6">
           <div className="mx-auto max-w-6xl space-y-6">
-            <div className="flex flex-col gap-6 @xl:flex-row @xl:items-start @xl:justify-between">
-              {/* Left Footer Brand (Logo OR Initial Fallback) */}
-              <div className="max-w-md space-y-2">
-                <div className="flex items-center gap-3">
-                  {site.sections.footer?.showLogo !== false &&
-                    (site.branding.logoUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={site.branding.logoUrl}
-                        alt={site.branding.businessName}
-                        className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-border"
-                      />
-                    ) : (
-                      <div
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white shadow-xs"
-                        style={{ backgroundColor: accent }}
-                      >
-                        {site.branding.businessName.slice(0, 1).toUpperCase()}
-                      </div>
-                    ))}
-                  <div>
-                    <p className="text-base font-bold tracking-tight">{site.branding.businessName}</p>
-                    {(site.sections.footer?.tagline || site.branding.tagline) && (
-                      <p className="text-xs text-muted-foreground">
-                        {site.sections.footer?.tagline || site.branding.tagline}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
+            {(() => {
+              const footerLinks = site.sections.footer?.links ?? [];
+              const footerSocials = site.sections.footer?.socialLinks ?? [];
+              const hasFooterLinks = footerLinks.length > 0;
+              const hasSocialLinks = footerSocials.length > 0;
 
-              {/* Right Footer Links */}
-              {(site.sections.footer?.links?.length ?? 0) > 0 && (
-                <nav
-                  aria-label="Footer navigation"
-                  className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-muted-foreground @xl:justify-end"
+              const renderSocialRow = (alignRight: boolean) => (
+                <div
+                  className={`flex flex-wrap items-center gap-2.5 ${
+                    alignRight ? "@xl:justify-end" : "pt-1"
+                  }`}
                 >
-                  {site.sections.footer!.links.map((lnk) => (
+                  {footerSocials.map((soc) => (
                     <a
-                      key={lnk.id}
-                      href={resolveStorefrontHref(lnk.href, site.slug)}
+                      key={soc.id}
+                      href={soc.url || "#"}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={soc.platform}
+                      title={soc.platform.toUpperCase()}
                       onClick={(e) => {
                         if (isPreviewMode) e.preventDefault();
                       }}
-                      className="transition-colors hover:text-foreground"
+                      style={{
+                        color: accent,
+                        borderColor: `${accent}35`,
+                        backgroundColor: `${accent}12`,
+                      }}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-full border shadow-2xs transition hover:scale-105"
                     >
-                      {lnk.label}
+                      <SocialBrandIcon platform={soc.platform} className="h-4 w-4" />
                     </a>
                   ))}
-                </nav>
-              )}
-            </div>
+                </div>
+              );
+
+              return (
+                <div className="flex flex-col gap-6 @xl:flex-row @xl:items-start @xl:justify-between">
+                  {/* Left Footer Brand (Logo OR Initial Fallback) + Social Icons when links exist */}
+                  <div className="max-w-md space-y-3">
+                    <div className="flex items-center gap-3">
+                      {site.sections.footer?.showLogo !== false &&
+                        (site.branding.logoUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={site.branding.logoUrl}
+                            alt={site.branding.businessName}
+                            className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-border"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white shadow-xs"
+                            style={{ backgroundColor: accent }}
+                          >
+                            {site.branding.businessName.slice(0, 1).toUpperCase()}
+                          </div>
+                        ))}
+                      <div>
+                        <p className="text-base font-bold tracking-tight">{site.branding.businessName}</p>
+                        {(site.sections.footer?.tagline || site.branding.tagline) && (
+                          <p className="text-xs text-muted-foreground">
+                            {site.sections.footer?.tagline || site.branding.tagline}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {hasFooterLinks && hasSocialLinks && renderSocialRow(false)}
+                  </div>
+
+                  {/* Right Side: Footer Links, OR Social Icons if no Footer Links are set */}
+                  {hasFooterLinks ? (
+                    <nav
+                      aria-label="Footer navigation"
+                      className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-muted-foreground @xl:justify-end"
+                    >
+                      {footerLinks.map((lnk) => (
+                        <SmartLink
+                          key={lnk.id}
+                          href={resolveStorefrontHref(lnk.href, site.slug)}
+                          onClick={(e) => {
+                            if (isPreviewMode) e.preventDefault();
+                          }}
+                          className="transition-colors hover:text-foreground"
+                        >
+                          {lnk.label}
+                        </SmartLink>
+                      ))}
+                    </nav>
+                  ) : (
+                    hasSocialLinks && renderSocialRow(true)
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Optional Footer Highlight Images Strip */}
             {(site.sections.footer?.images?.length ?? 0) > 0 && (

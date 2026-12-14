@@ -19,6 +19,13 @@ export default async function UserDashboardLayout({
     redirect("/api/auth/clear-session?next=/sign-in");
   }
 
+  if (auth.user.isPlatformAdmin) {
+    redirect("/admin");
+  }
+  if (auth.user.systemRole === "LEARNER") {
+    redirect("/learn");
+  }
+
   if (auth.userId !== uid) {
     redirect(`/u/${auth.userId}/dashboard`);
   }

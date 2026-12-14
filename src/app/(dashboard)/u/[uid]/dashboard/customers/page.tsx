@@ -18,6 +18,7 @@ import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { formatMoney } from "@/lib/money";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -77,6 +78,8 @@ export default function CustomersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<CustomerItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -167,14 +170,22 @@ export default function CustomersPage() {
     }
   }
 
-  async function handleDelete(c: CustomerItem) {
-    if (!window.confirm(`Delete customer "${c.name}"? This cannot be undone.`)) return;
+  function handleDelete(c: CustomerItem) {
+    setDeleteTarget(c);
+  }
+
+  async function confirmDeleteCustomer() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await apiFetch(`/api/customers/${c.id}`, { method: "DELETE" });
+      await apiFetch(`/api/customers/${deleteTarget.id}`, { method: "DELETE" });
       toast.success("Customer deleted");
+      setDeleteTarget(null);
       await loadCustomers();
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Failed to delete customer");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -520,6 +531,22 @@ export default function CustomersPage() {
           )}
         </SheetContent>
       </Sheet>
+
+      <ConfirmAlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="Delete Customer?"
+        description={
+          deleteTarget
+            ? `Delete customer "${deleteTarget.name}"? This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete"
+        loading={deleting}
+        onConfirm={confirmDeleteCustomer}
+      />
     </div>
   );
 }

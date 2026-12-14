@@ -5,6 +5,7 @@ import {
   Heading,
   Hr,
   Html,
+  Img,
   Preview,
   Section,
   Text,
@@ -32,7 +33,15 @@ export function OtpVerificationEmail({
       <Body style={mainStyle}>
         <Container style={cardStyle}>
           <Section style={headerStyle}>
-            <div style={logoBadgeStyle}>S</div>
+            <div style={logoWrapStyle}>
+              <Img
+                src="cid:startify-logo"
+                alt="Startify"
+                width="44"
+                height="44"
+                style={logoImgStyle}
+              />
+            </div>
             <Heading style={brandTitleStyle}>Startify</Heading>
             <Text style={brandTaglineStyle}>
               All-in-One Business Operating System
@@ -99,17 +108,18 @@ const headerStyle = {
   textAlign: "center" as const,
 };
 
-const logoBadgeStyle = {
+const logoWrapStyle = {
   display: "inline-block",
-  width: "44px",
-  height: "44px",
-  lineHeight: "44px",
-  borderRadius: "12px",
+  padding: "6px",
+  borderRadius: "14px",
   backgroundColor: "#ffffff",
-  color: "#2563eb",
-  fontWeight: "900",
-  fontSize: "22px",
-  marginBottom: "10px",
+  boxShadow: "0 4px 12px rgba(15, 23, 42, 0.14)",
+  marginBottom: "12px",
+};
+
+const logoImgStyle = {
+  display: "block",
+  borderRadius: "10px",
 };
 
 const brandTitleStyle = {

@@ -2,7 +2,7 @@ import { publicContactSchema } from "@/lib/validators/growth";
 import { connectDB } from "@/server/db/mongoose";
 import { SalesContactEmail } from "@/server/emails/SalesContactEmail";
 import { renderEmailTemplate } from "@/server/integrations/mailer";
-import { Business, Website } from "@/server/models";
+import { Business, Lead, Website } from "@/server/models";
 import { AppError, handleApiError, ok } from "@/server/security/http";
 import { createRequestId } from "@/server/security/logger";
 import { checkRateLimit, getClientIp } from "@/server/security/rate-limit";
@@ -60,13 +60,15 @@ export async function POST(
       subject: `New website inquiry from ${parsed.name}`,
     });
 
+    const totalLeads = await Lead.countDocuments({ businessId: website.businessId });
+    let emailNotified = false;
     const business = await Business.findById(website.businessId).select("name email").lean();
-    if (business?.email) {
+    if (business?.email && totalLeads > 15) {
       const html = await renderEmailTemplate(
         SalesContactEmail({
           senderName: parsed.name,
           senderEmail: parsed.email || parsed.phone || "No email provided",
-          subject: `New Microsite Lead for ${business.name}`,
+          subject: `New Microsite Lead for ${business.name} (${totalLeads} total leads)`,
           message: `${parsed.message}\n\nPhone: ${parsed.phone || "-"}`,
           sourceLabel: `Public Microsite (/site/${slug})`,
         })
@@ -79,9 +81,10 @@ export async function POST(
         html,
         replyTo: parsed.email || undefined,
       });
+      emailNotified = true;
     }
 
-    return ok({ submitted: true, leadId: lead.id }, 201, requestId);
+    return ok({ submitted: true, leadId: lead.id, totalLeads, emailNotified }, 201, requestId);
   } catch (error) {
     return handleApiError(error, "/api/public/site/[slug]/contact", requestId);
   }

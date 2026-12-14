@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db/mongoose";
-import { Business, Membership, Service, Website, WebsitePage } from "@/server/models";
+import { Business, Course, Membership, Service, Website, WebsitePage } from "@/server/models";
 import { AppError } from "@/server/security/http";
 import type { LayoutTree } from "@/lib/constants/elementor-tree";
 import { recordAuditLog } from "./audit.service";
@@ -66,6 +66,7 @@ export async function updateWorkspaceWebsite(
         ...(website.sections.navbar ?? {}),
         ...(sec.navbar as Record<string, unknown>),
       } as typeof website.sections.navbar;
+      website.markModified("sections.navbar");
     }
     if (sec.hero) website.sections.hero = sec.hero as typeof website.sections.hero;
     if (sec.about) website.sections.about = sec.about as typeof website.sections.about;
@@ -80,6 +81,7 @@ export async function updateWorkspaceWebsite(
         ...(website.sections.footer ?? {}),
         ...(sec.footer as Record<string, unknown>),
       } as typeof website.sections.footer;
+      website.markModified("sections.footer");
     }
     if (sec.layoutTree && typeof sec.layoutTree === "object") {
       website.sections.layoutTree = sec.layoutTree as LayoutTree;
@@ -184,7 +186,7 @@ export async function getWebsiteForViewerBySlug(slug: string, viewerUserId?: str
     };
   }
 
-  const [services, business] = await Promise.all([
+  const [services, courses, business] = await Promise.all([
     website.sections.showServices
       ? Service.find({ businessId: website.businessId, isAvailable: true })
           .select(
@@ -194,6 +196,13 @@ export async function getWebsiteForViewerBySlug(slug: string, viewerUserId?: str
           .limit(30)
           .lean()
       : Promise.resolve([]),
+    Course.find({ businessId: website.businessId, status: "PUBLISHED" })
+      .select(
+        "title slug subtitle description thumbnailUrl instructorName priceMinor discountedPriceMinor currency durationText level category totalLessons"
+      )
+      .sort({ createdAt: -1 })
+      .limit(30)
+      .lean(),
     Business.findById(website.businessId)
       .select("industry currency timezone")
       .lean(),
@@ -228,6 +237,22 @@ export async function getWebsiteForViewerBySlug(slug: string, viewerUserId?: str
         highlights: s.highlights ?? [],
         curriculum: s.curriculum ?? [],
         pricingTiers: s.pricingTiers ?? [],
+      })),
+      courses: courses.map((c) => ({
+        id: c._id.toString(),
+        slug: c.slug,
+        title: c.title,
+        subtitle: c.subtitle,
+        description: c.description,
+        thumbnailUrl: c.thumbnailUrl,
+        instructorName: c.instructorName,
+        priceMinor: c.priceMinor,
+        discountedPriceMinor: c.discountedPriceMinor,
+        currency: c.currency || business?.currency || "INR",
+        durationText: c.durationText,
+        level: c.level,
+        category: c.category,
+        totalLessons: c.totalLessons ?? 0,
       })),
     }),
   };

@@ -66,14 +66,24 @@ export default function TermsPage() {
                         </section>
 
                         <section className="space-y-3">
-                            <h2 className="text-xl font-bold tracking-tight text-foreground">4. Intellectual Property</h2>
+                            <h2 className="text-xl font-bold tracking-tight text-foreground">4. LMS Course Marketplace & Revenue Share (80% / 20%)</h2>
                             <p>
-                                You retain all rights and ownership over the content, branding, and customer records uploaded to your workspace. Startify retains all proprietary rights, trademarks, and code powering the platform.
+                                Businesses publishing paid courses on Startify may collect student enrollments through Startify Checkout. For every paid course enrollment processed via Startify&apos;s payment checkout, the business owner earns <strong>80% of the gross course fee</strong>, and Startify retains a <strong>20% platform commission</strong> covering payment gateway processing, unified student hosting, certificates, and Startify Learn delivery.
+                            </p>
+                            <p>
+                                In the event of a confirmed student refund or payment dispute, the refunded amount is reversed from creator earnings and the student&apos;s enrollment access is automatically revoked.
                             </p>
                         </section>
 
                         <section className="space-y-3">
-                            <h2 className="text-xl font-bold tracking-tight text-foreground">5. Termination</h2>
+                            <h2 className="text-xl font-bold tracking-tight text-foreground">5. Intellectual Property</h2>
+                            <p>
+                                You retain all rights and ownership over the content, branding, courses, and customer records uploaded to your workspace. Startify retains all proprietary rights, trademarks, and code powering the platform.
+                            </p>
+                        </section>
+
+                        <section className="space-y-3">
+                            <h2 className="text-xl font-bold tracking-tight text-foreground">6. Termination</h2>
                             <p>
                                 You may terminate your subscription at any time via your account settings. Startify reserves the right to suspend accounts that violate platform policies or engage in abusive behavior.
                             </p>

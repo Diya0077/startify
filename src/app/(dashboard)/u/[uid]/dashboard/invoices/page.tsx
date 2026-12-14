@@ -14,6 +14,7 @@ import {
 import { downloadInvoicePdf, generateInvoicePdfBlobUrl } from "@/lib/pdf/invoice-pdf";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -88,6 +89,8 @@ export default function InvoicesPage() {
 
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceDoc | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [deleteDraftId, setDeleteDraftId] = useState<string | null>(null);
+  const [deletingDraft, setDeletingDraft] = useState(false);
   const [pdfGenerating, setPdfGenerating] = useState(false);
   const [ownerBrandTheme, setOwnerBrandTheme] = useState<{
     primaryColor: string;
@@ -239,14 +242,22 @@ export default function InvoicesPage() {
     }
   }
 
-  async function handleDeleteDraft(id: string) {
-    if (!window.confirm("Delete this draft invoice?")) return;
+  function handleDeleteDraft(id: string) {
+    setDeleteDraftId(id);
+  }
+
+  async function confirmDeleteDraft() {
+    if (!deleteDraftId) return;
+    setDeletingDraft(true);
     try {
-      await apiFetch(`/api/invoices/${id}`, { method: "DELETE" });
+      await apiFetch(`/api/invoices/${deleteDraftId}`, { method: "DELETE" });
       toast.success("Draft deleted");
+      setDeleteDraftId(null);
       await loadData();
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Could not delete");
+    } finally {
+      setDeletingDraft(false);
     }
   }
 
@@ -695,6 +706,18 @@ export default function InvoicesPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmAlertDialog
+        open={Boolean(deleteDraftId)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteDraftId(null);
+        }}
+        title="Delete Draft Invoice?"
+        description="Delete this draft invoice permanently? This cannot be undone."
+        confirmLabel="Delete"
+        loading={deletingDraft}
+        onConfirm={confirmDeleteDraft}
+      />
     </div>
   );
 }

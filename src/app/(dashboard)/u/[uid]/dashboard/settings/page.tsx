@@ -8,7 +8,20 @@ import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { PLAN_IDS, PLANS, type BillingInterval, type PlanId } from "@/lib/constants/plans";
 import { formatMoney } from "@/lib/money";
 import { MediaUploader } from "@/components/media/media-uploader";
+import { CustomDomainsPanel } from "@/components/website-builder/custom-domains-panel";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -103,6 +116,8 @@ function SettingsContent() {
       setLoading(false);
     }
   }, []);
+
+  const [cancelSubOpen, setCancelSubOpen] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -220,6 +235,8 @@ function SettingsContent() {
         currency: res.checkout.currency,
         name: "Startify",
         description: res.checkout.planName,
+        image: "https://startify.akashhalder.in/logo.png",
+        theme: { color: "#2563EB" },
         ...(res.checkout.subscriptionId
           ? { subscription_id: res.checkout.subscriptionId }
           : { order_id: res.checkout.orderId }),
@@ -254,14 +271,16 @@ function SettingsContent() {
     }
   }
 
-  async function handleCancelSubscription() {
-    if (!window.confirm("Schedule subscription cancellation at the end of the current billing cycle?")) {
-      return;
-    }
+  function handleCancelSubscription() {
+    setCancelSubOpen(true);
+  }
+
+  async function confirmCancelSubscription() {
     setSaving(true);
     try {
       await apiFetch("/api/subscriptions/cancel", { method: "POST" });
       toast.success("Cancellation scheduled");
+      setCancelSubOpen(false);
       await loadSettings();
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Failed to cancel");
@@ -286,9 +305,14 @@ function SettingsContent() {
       <Tabs defaultValue={initialTab}>
         <TabsList className="h-auto w-full flex-wrap justify-start gap-1 sm:w-fit">
           <TabsTrigger value="business">Business Profile & Logo</TabsTrigger>
+          <TabsTrigger value="domains">Custom Domains</TabsTrigger>
           <TabsTrigger value="billing">Subscription & Usage</TabsTrigger>
           <TabsTrigger value="security">Profile, Avatar & Security</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="domains" className="mt-4">
+          <CustomDomainsPanel />
+        </TabsContent>
 
         <TabsContent value="business" className="mt-4">
           <Card className="border-border/70">
@@ -650,8 +674,70 @@ function SettingsContent() {
               </form>
             </CardContent>
           </Card>
+
+          <Card className="border-destructive/50 bg-destructive/5">
+            <CardHeader>
+              <CardTitle className="text-destructive">Danger Zone</CardTitle>
+              <CardDescription>
+                Permanently delete your organisation and all associated business data (customers,
+                bookings, invoices, website, and media). This action cannot be undone.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <AlertDialog>
+                <AlertDialogTrigger
+                  render={
+                    <Button type="button" variant="destructive" disabled={saving}>
+                      Delete All Business Data &amp; Organisation
+                    </Button>
+                  }
+                />
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Delete Business Data &amp; Organisation?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This will permanently delete your organisation and all associated data
+                      (customers, bookings, invoices, website, and media). This action cannot be
+                      undone.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      variant="destructive"
+                      disabled={saving}
+                      onClick={async () => {
+                        setSaving(true);
+                        try {
+                          await apiFetch("/api/business", { method: "DELETE" });
+                          toast.success("Business data and organisation deleted");
+                          window.location.href = "/onboarding";
+                        } catch (err) {
+                          toast.error(err instanceof ApiClientError ? err.message : "Delete failed");
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
+                    >
+                      Yes, delete everything
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
+
+      <ConfirmAlertDialog
+        open={cancelSubOpen}
+        onOpenChange={setCancelSubOpen}
+        title="Cancel Subscription?"
+        description="Schedule subscription cancellation at the end of the current billing cycle?"
+        confirmLabel="Confirm Cancellation"
+        loading={saving}
+        onConfirm={confirmCancelSubscription}
+      />
     </div>
   );
 }

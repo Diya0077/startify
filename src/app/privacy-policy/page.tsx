@@ -83,7 +83,7 @@ export default function PrivacyPolicyPage() {
                         <section className="space-y-3">
                             <h2 className="text-xl font-bold tracking-tight text-foreground">5. Your Privacy Rights</h2>
                             <p>
-                                You retain full ownership of your data. You may request access to, correction of, or permanent deletion of your personal and business records at any time by contacting our support team at <a href="mailto:privacy@startify.com" className="text-primary hover:underline">privacy@startify.com</a>.
+                                You retain full ownership of your data. You may request access to, correction of, or permanent deletion of your personal and business records at any time by contacting our support team at <Link href="/contact" className="text-primary hover:underline">Contact Page</Link>.
                             </p>
                         </section>
                     </CardContent>

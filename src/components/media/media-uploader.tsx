@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"];
-const MAX_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_SIZE_BYTES = 4 * 1024 * 1024;
 
 export interface UploadedMediaResult {
   id: string;
@@ -58,23 +58,29 @@ export function MediaUploader({
       return;
     }
     if (file.size > MAX_SIZE_BYTES) {
-      toast.error("File size exceeds 5 MB limit.");
+      toast.error("File size exceeds 4 MB limit.");
       return;
     }
 
     setUploading(true);
     try {
       const auth = await apiFetch<{
-        configured: boolean;
         token: string;
         expire: number;
         signature: string;
         publicKey: string;
         urlEndpoint: string;
         folder: string;
-      }>(`/api/media/auth?category=${encodeURIComponent(category)}`);
+      }>("/api/media/auth", {
+        method: "POST",
+        body: JSON.stringify({
+          category,
+          mimeType: file.type,
+          fileSize: file.size,
+        }),
+      });
 
-      if (!auth.configured || !auth.publicKey || !auth.signature) {
+      if (!auth.publicKey || !auth.signature) {
         throw new ApiClientError(
           "IMAGEKIT_NOT_CONFIGURED",
           "ImageKit is not configured in .env. Use the Unsplash Stock tab or configure IMAGEKIT keys.",

@@ -25,9 +25,7 @@ export async function PATCH(request: Request) {
     const parsed = updateWebsiteSchema.parse(body);
 
     const website = await updateWorkspaceWebsite(ctx.businessId, ctx.userId, parsed);
-    if (website.status === "PUBLISHED") {
-      revalidatePath(`/site/${website.slug}`);
-    }
+    revalidatePath(`/site/${website.slug}`, "layout");
     return ok({ website }, 200, requestId);
   } catch (error) {
     return handleApiError(error, "/api/website", requestId);

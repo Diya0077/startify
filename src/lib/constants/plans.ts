@@ -14,6 +14,7 @@ export interface PlanEntitlements {
   aiRequestsPerMonth: number | null;
   platformBranding: boolean;
   customDomain: boolean;
+  maxCustomDomains: number | null;
   aiEnabled: boolean;
   industryModuleLimit: number | null;
   advancedCrm: boolean;
@@ -59,7 +60,8 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       maxMediaAssets: 15,
       aiRequestsPerMonth: 0,
       platformBranding: true,
-      customDomain: false,
+      customDomain: true,
+      maxCustomDomains: 1,
       aiEnabled: false,
       industryModuleLimit: 0,
       advancedCrm: false,
@@ -93,6 +95,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       aiRequestsPerMonth: 0,
       platformBranding: false,
       customDomain: true,
+      maxCustomDomains: 3,
       aiEnabled: false,
       industryModuleLimit: 1,
       advancedCrm: false,
@@ -128,6 +131,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       aiRequestsPerMonth: 150,
       platformBranding: false,
       customDomain: true,
+      maxCustomDomains: 10,
       aiEnabled: true,
       industryModuleLimit: 3,
       advancedCrm: true,
@@ -162,6 +166,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       aiRequestsPerMonth: 500,
       platformBranding: false,
       customDomain: true,
+      maxCustomDomains: 10,
       aiEnabled: true,
       industryModuleLimit: null,
       advancedCrm: true,
@@ -195,6 +200,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       aiRequestsPerMonth: null,
       platformBranding: false,
       customDomain: true,
+      maxCustomDomains: 10,
       aiEnabled: true,
       industryModuleLimit: null,
       advancedCrm: true,

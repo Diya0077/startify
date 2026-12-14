@@ -2,6 +2,7 @@ export type ElementorWidgetType =
   | "hero"
   | "about"
   | "services"
+  | "courses"
   | "gallery"
   | "testimonials"
   | "faqs"
@@ -12,7 +13,37 @@ export type ElementorWidgetType =
   | "button"
   | "cta"
   | "divider"
-  | "spacer";
+  | "spacer"
+  | "video"
+  | "pricing"
+  | "booking"
+  | "payment"
+  | "social"
+  | "navbar"
+  | "footer";
+
+export interface ResponsiveVisibility {
+  desktop?: boolean;
+  tablet?: boolean;
+  mobile?: boolean;
+}
+
+export interface ResponsiveStyleOverride {
+  align?: "left" | "center" | "right";
+  fontSize?: "sm" | "md" | "lg" | "xl" | "2xl";
+  padding?: "none" | "sm" | "md" | "lg";
+  margin?: "none" | "sm" | "md" | "lg";
+  display?: "flex" | "grid";
+  flexDirection?: "row" | "column";
+  gridColumns?: 1 | 2 | 3 | 4;
+  gap?: "none" | "sm" | "md" | "lg";
+}
+
+export interface ResponsiveStyles {
+  desktop?: ResponsiveStyleOverride;
+  tablet?: ResponsiveStyleOverride;
+  mobile?: ResponsiveStyleOverride;
+}
 
 export interface ContainerSettings {
   display: "flex" | "grid";
@@ -27,6 +58,9 @@ export interface ContainerSettings {
   textColor?: string;
   borderRadius?: "none" | "md" | "xl" | "2xl";
   border?: boolean;
+  margin?: "none" | "sm" | "md" | "lg";
+  visibility?: ResponsiveVisibility;
+  responsive?: ResponsiveStyles;
 }
 
 export interface WidgetSettings {
@@ -35,6 +69,18 @@ export interface WidgetSettings {
   body?: string;
   buttonText?: string;
   buttonHref?: string;
+  buttonWidth?: "auto" | "full";
+  buttonSize?: "sm" | "md" | "lg" | "xl";
+  buttonVariant?: "solid" | "outline" | "ghost";
+  buttons?: Array<{
+    id: string;
+    text: string;
+    href: string;
+    variant?: "solid" | "outline" | "ghost";
+    bgColor?: string;
+    textColor?: string;
+    fullWidth?: boolean;
+  }>;
   imageUrl?: string;
   align?: "left" | "center" | "right";
   fontSize?: "sm" | "md" | "lg" | "xl" | "2xl";
@@ -42,7 +88,23 @@ export interface WidgetSettings {
   bgColor?: string;
   borderRadius?: "none" | "md" | "xl" | "2xl";
   padding?: "none" | "sm" | "md" | "lg";
+  margin?: "none" | "sm" | "md" | "lg";
   height?: number;
+  videoUrl?: string;
+  fontWeight?: "normal" | "medium" | "semibold" | "bold";
+  paymentAmount?: number;
+  paymentDescription?: string;
+  socialLinks?: Array<{ platform: string; url: string }>;
+  pricingPlans?: Array<{
+    name: string;
+    price: string;
+    description?: string;
+    features?: string[];
+    ctaText?: string;
+    highlighted?: boolean;
+  }>;
+  visibility?: ResponsiveVisibility;
+  responsive?: ResponsiveStyles;
 }
 
 export interface ContainerNode {
@@ -64,6 +126,7 @@ export interface WidgetNode {
 export type ElementorNode = ContainerNode | WidgetNode;
 
 export interface LayoutTree {
+  schemaVersion?: number;
   rootId: string;
   nodes: Record<string, ElementorNode>;
 }
@@ -77,6 +140,7 @@ export function nextTreeNodeId(prefix: string): string {
 export function buildDefaultLayoutTree(sections?: {
   sectionOrder?: string[];
   showServices?: boolean;
+  showCourses?: boolean;
   showGallery?: boolean;
   showTestimonials?: boolean;
   showFaqs?: boolean;
@@ -110,6 +174,7 @@ export function buildDefaultLayoutTree(sections?: {
     hero: "Hero Banner",
     about: "About Business",
     services: "Programs & Services Grid",
+    courses: "Courses Catalog (LMS)",
     gallery: "Photo Gallery",
     testimonials: "Client Reviews",
     faqs: "FAQs Accordion",
@@ -118,6 +183,7 @@ export function buildDefaultLayoutTree(sections?: {
 
   for (const key of order) {
     if (key === "services" && sections?.showServices === false) continue;
+    if (key === "courses" && sections?.showCourses === false) continue;
     if (key === "gallery" && sections?.showGallery === false) continue;
     if (key === "testimonials" && sections?.showTestimonials === false) continue;
     if (key === "faqs" && sections?.showFaqs === false) continue;
@@ -127,6 +193,7 @@ export function buildDefaultLayoutTree(sections?: {
       key === "hero" ||
       key === "about" ||
       key === "services" ||
+      key === "courses" ||
       key === "gallery" ||
       key === "testimonials" ||
       key === "faqs" ||
@@ -401,6 +468,9 @@ export function resolveStorefrontHref(
     return raw;
   }
   if (raw.startsWith("/site/")) {
+    return raw;
+  }
+  if (raw === "/learn" || raw.startsWith("/learn/") || raw.startsWith("/learn?")) {
     return raw;
   }
   if (raw.startsWith("/#")) {
