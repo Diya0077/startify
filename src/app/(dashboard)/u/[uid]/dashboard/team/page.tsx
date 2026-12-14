@@ -7,6 +7,7 @@ import { apiFetch, ApiClientError } from "@/lib/api-client";
 import type { Role } from "@/lib/constants/permissions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -65,6 +66,13 @@ export default function TeamPage() {
     specialties: "",
   });
   const [saving, setSaving] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    action: () => Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -125,15 +133,21 @@ export default function TeamPage() {
     }
   }
 
-  async function handleRemoveMember(memberId: string, name: string) {
-    if (!window.confirm(`Remove ${name} from this workspace?`)) return;
-    try {
-      await apiFetch(`/api/team/${memberId}`, { method: "DELETE" });
-      toast.success("Member removed");
-      await loadData();
-    } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Failed to remove member");
-    }
+  function handleRemoveMember(memberId: string, name: string) {
+    setConfirmState({
+      title: "Remove Team Member?",
+      description: `Remove ${name} from this workspace?`,
+      confirmLabel: "Remove Member",
+      action: async () => {
+        try {
+          await apiFetch(`/api/team/${memberId}`, { method: "DELETE" });
+          toast.success("Member removed");
+          await loadData();
+        } catch (err) {
+          toast.error(err instanceof ApiClientError ? err.message : "Failed to remove member");
+        }
+      },
+    });
   }
 
   async function handleCreateStaff(e: React.FormEvent) {
@@ -164,15 +178,21 @@ export default function TeamPage() {
     }
   }
 
-  async function handleDeleteStaff(id: string) {
-    if (!window.confirm("Remove this staff profile?")) return;
-    try {
-      await apiFetch(`/api/staff/${id}`, { method: "DELETE" });
-      toast.success("Staff removed");
-      await loadData();
-    } catch (err) {
-      toast.error(err instanceof ApiClientError ? err.message : "Failed to delete staff");
-    }
+  function handleDeleteStaff(id: string) {
+    setConfirmState({
+      title: "Remove Staff Profile?",
+      description: "Are you sure you want to remove this staff profile?",
+      confirmLabel: "Remove Staff",
+      action: async () => {
+        try {
+          await apiFetch(`/api/staff/${id}`, { method: "DELETE" });
+          toast.success("Staff removed");
+          await loadData();
+        } catch (err) {
+          toast.error(err instanceof ApiClientError ? err.message : "Failed to delete staff");
+        }
+      },
+    });
   }
 
   return (
@@ -415,6 +435,27 @@ export default function TeamPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmAlertDialog
+        open={Boolean(confirmState)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmState(null);
+        }}
+        title={confirmState?.title || "Confirm Action"}
+        description={confirmState?.description || ""}
+        confirmLabel={confirmState?.confirmLabel || "Confirm"}
+        loading={confirmBusy}
+        onConfirm={async () => {
+          if (!confirmState) return;
+          setConfirmBusy(true);
+          try {
+            await confirmState.action();
+            setConfirmState(null);
+          } finally {
+            setConfirmBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

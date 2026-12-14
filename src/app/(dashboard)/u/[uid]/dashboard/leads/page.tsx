@@ -30,6 +30,7 @@ import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { formatMoney, majorToMinor } from "@/lib/money";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -248,6 +249,8 @@ export default function LeadsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [activeLead, setActiveLead] = useState<LeadItem | null>(null);
+  const [deleteLeadId, setDeleteLeadId] = useState<string | null>(null);
+  const [deletingLead, setDeletingLead] = useState(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -367,14 +370,22 @@ export default function LeadsPage() {
     }
   }
 
-  async function handleDelete(leadId: string) {
-    if (!window.confirm("Delete this lead?")) return;
+  function handleDelete(leadId: string) {
+    setDeleteLeadId(leadId);
+  }
+
+  async function confirmDeleteLead() {
+    if (!deleteLeadId) return;
+    setDeletingLead(true);
     try {
-      await apiFetch(`/api/leads/${leadId}`, { method: "DELETE" });
+      await apiFetch(`/api/leads/${deleteLeadId}`, { method: "DELETE" });
       toast.success("Lead deleted");
+      setDeleteLeadId(null);
       await loadLeads();
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Delete failed");
+    } finally {
+      setDeletingLead(false);
     }
   }
 
@@ -598,6 +609,18 @@ export default function LeadsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmAlertDialog
+        open={Boolean(deleteLeadId)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteLeadId(null);
+        }}
+        title="Delete Lead?"
+        description="Are you sure you want to delete this lead from your pipeline?"
+        confirmLabel="Delete"
+        loading={deletingLead}
+        onConfirm={confirmDeleteLead}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ export const registerSchema = z.object({
     .max(128)
     .regex(/[A-Za-z]/, "Password must include at least one letter")
     .regex(/[0-9]/, "Password must include at least one number"),
+  accountType: z.enum(["BUSINESS", "LEARNER"]).optional(),
 });
 
 export const loginSchema = z.object({
@@ -30,6 +31,7 @@ export const resetPasswordSchema = z.object({
     .max(128)
     .regex(/[A-Za-z]/, "Password must include at least one letter")
     .regex(/[0-9]/, "Password must include at least one number"),
+  accountType: z.enum(["BUSINESS", "LEARNER"]).optional(),
 });
 
 export const changePasswordSchema = z.object({

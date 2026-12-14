@@ -12,7 +12,15 @@ import { Input } from "@/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
 
-function VerifyEmailInner({ defaultEmail = "" }: { defaultEmail?: string }) {
+function VerifyEmailInner({
+  defaultEmail = "",
+  isPlatformAdmin = false,
+  systemRole = "USER",
+}: {
+  defaultEmail?: string;
+  isPlatformAdmin?: boolean;
+  systemRole?: string;
+}) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const token = searchParams.get("token") ?? "";
@@ -24,14 +32,24 @@ function VerifyEmailInner({ defaultEmail = "" }: { defaultEmail?: string }) {
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const [verified, setVerified] = useState(false);
+  const [resolvedAdmin, setResolvedAdmin] = useState(isPlatformAdmin || systemRole === "SUPER_ADMIN");
+  const [resolvedRole, setResolvedRole] = useState(systemRole);
+
+  const destinationHref = resolvedAdmin
+    ? "/admin"
+    : resolvedRole === "LEARNER"
+      ? "/learn"
+      : "/onboarding";
 
   useEffect(() => {
     if (!token) return;
-    apiFetch("/api/auth/verify-email", {
+    apiFetch<{ isPlatformAdmin?: boolean; systemRole?: string }>("/api/auth/verify-email", {
       method: "POST",
       body: JSON.stringify({ token }),
     })
-      .then(() => {
+      .then((res) => {
+        if (res.isPlatformAdmin) setResolvedAdmin(true);
+        if (res.systemRole) setResolvedRole(res.systemRole);
         setVerified(true);
         toast.success("Email verified!");
       })
@@ -48,13 +66,26 @@ function VerifyEmailInner({ defaultEmail = "" }: { defaultEmail?: string }) {
     }
     setLoading(true);
     try {
-      await apiFetch("/api/auth/verify-otp", {
-        method: "POST",
-        body: JSON.stringify({ email, otp }),
-      });
+      const res = await apiFetch<{ isPlatformAdmin?: boolean; systemRole?: string }>(
+        "/api/auth/verify-otp",
+        {
+          method: "POST",
+          body: JSON.stringify({ email, otp }),
+        }
+      );
+      const isAdmin = Boolean(res.isPlatformAdmin) || resolvedAdmin;
+      const role = res.systemRole || resolvedRole;
+      setResolvedAdmin(isAdmin);
+      setResolvedRole(role);
       setVerified(true);
-      toast.success("Email verified! Let's set up your workspace.");
-      router.push("/onboarding");
+
+      const nextPath = isAdmin ? "/admin" : role === "LEARNER" ? "/learn" : "/onboarding";
+      toast.success(
+        isAdmin
+          ? "Email verified! Welcome to Startify Admin Console."
+          : "Email verified! Let's set up your workspace."
+      );
+      router.push(nextPath);
       router.refresh();
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Invalid or expired OTP");
@@ -110,10 +141,14 @@ function VerifyEmailInner({ defaultEmail = "" }: { defaultEmail?: string }) {
               <CheckCircle2 className="h-5 w-5" /> Email verified successfully!
             </div>
             <Link
-              href="/onboarding"
+              href={destinationHref}
               className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground"
             >
-              Continue to Workspace Setup →
+              {resolvedAdmin
+                ? "Continue to Admin Console →"
+                : resolvedRole === "LEARNER"
+                  ? "Continue to Startify Learn →"
+                  : "Continue to Workspace Setup →"}
             </Link>
           </div>
         ) : (
@@ -166,7 +201,7 @@ function VerifyEmailInner({ defaultEmail = "" }: { defaultEmail?: string }) {
                 <RefreshCw className={`h-3 w-3 ${resending ? "animate-spin" : ""}`} />
                 Resend code
               </button>
-              <Link href="/onboarding" className="hover:underline">
+              <Link href={destinationHref} className="hover:underline">
                 Skip for now →
               </Link>
             </div>
@@ -177,10 +212,22 @@ function VerifyEmailInner({ defaultEmail = "" }: { defaultEmail?: string }) {
   );
 }
 
-export function VerifyEmailClient({ defaultEmail = "" }: { defaultEmail?: string }) {
+export function VerifyEmailClient({
+  defaultEmail = "",
+  isPlatformAdmin = false,
+  systemRole = "USER",
+}: {
+  defaultEmail?: string;
+  isPlatformAdmin?: boolean;
+  systemRole?: string;
+}) {
   return (
     <Suspense fallback={<div className="text-sm text-muted-foreground">Loading...</div>}>
-      <VerifyEmailInner defaultEmail={defaultEmail} />
+      <VerifyEmailInner
+        defaultEmail={defaultEmail}
+        isPlatformAdmin={isPlatformAdmin}
+        systemRole={systemRole}
+      />
     </Suspense>
   );
 }

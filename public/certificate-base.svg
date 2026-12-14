@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1120" width="1600" height="1120" fill="none">
+  <defs>
+    <linearGradient id="bgWhite" x1="0" y1="0" x2="1600" y2="1120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F8FAFC" />
+    </linearGradient>
+    <linearGradient id="topMeshGrad" x1="0" y1="360" x2="1600" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.55" />
+      <stop offset="45%" stop-color="#3B82F6" stop-opacity="0.40" />
+      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0.45" />
+    </linearGradient>
+    <linearGradient id="topMeshWash" x1="0" y1="260" x2="1600" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.65" />
+      <stop offset="50%" stop-color="#DBEAFE" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.45" />
+    </linearGradient>
+    <linearGradient id="bottomBackWave" x1="0" y1="900" x2="1320" y2="1120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.7" />
+      <stop offset="60%" stop-color="#7EA6DB" stop-opacity="0.75" />
+      <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.7" />
+    </linearGradient>
+    <linearGradient id="bottomFrontWave" x1="0" y1="880" x2="1280" y2="1120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#052E6E" />
+      <stop offset="55%" stop-color="#0B4794" />
+      <stop offset="100%" stop-color="#083677" />
+    </linearGradient>
+    <radialGradient id="sealGoldOuter" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="65%" stop-color="#FACC15" />
+      <stop offset="100%" stop-color="#CA8A04" />
+    </radialGradient>
+    <radialGradient id="sealGoldInner" cx="45%" cy="35%" r="60%">
+      <stop offset="0%" stop-color="#FEF9C3" />
+      <stop offset="70%" stop-color="#FEF08A" />
+      <stop offset="100%" stop-color="#FDE047" />
+    </radialGradient>
+    <linearGradient id="ribbonLeft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E3A8A" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="ribbonRight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0369A1" />
+      <stop offset="100%" stop-color="#1E3A8A" />
+    </linearGradient>
+  </defs>
+
+  <!-- Base clean parchment-white background -->
+  <rect width="1600" height="1120" fill="url(#bgWhite)" />
+
+  <!-- Soft translucent ribbon wash across top -->
+  <path d="M -40 280 C 180 180, 320 420, 560 330 C 800 240, 960 70, 1220 130 C 1380 165, 1490 30, 1620 -20 L 1620 45 C 1470 155, 1340 240, 1170 215 C 940 180, 740 380, 480 445 C 240 500, 120 265, -40 340 Z" fill="url(#topMeshWash)" />
+
+  <!-- Top-left to top-right geometric mesh ribbon strands -->
+  <g stroke="url(#topMeshGrad)" stroke-width="1.35">
+    <path d="M -30 292 C 165 188, 310 425, 550 338 C 790 250, 960 95, 1210 142 C 1370 172, 1480 35, 1615 -25" />
+    <path d="M -30 298 C 170 198, 305 432, 545 346 C 788 260, 955 104, 1205 151 C 1368 180, 1484 46, 1618 -14" />
+    <path d="M -30 304 C 175 208, 300 439, 540 354 C 785 270, 950 113, 1200 160 C 1365 188, 1488 57, 1620 -3" />
+    <path d="M -30 310 C 180 218, 295 446, 535 362 C 782 280, 945 122, 1195 169 C 1362 196, 1492 68, 1622 8" />
+    <path d="M -30 316 C 185 228, 290 453, 530 370 C 779 290, 940 131, 1190 178 C 1359 204, 1496 79, 1624 19" />
+    <path d="M -30 322 C 190 238, 285 460, 525 378 C 776 300, 935 140, 1185 187 C 1356 212, 1500 90, 1626 30" />
+    <path d="M -30 328 C 195 248, 280 467, 520 386 C 773 310, 930 149, 1180 196 C 1353 220, 1504 101, 1628 41" />
+    <path d="M -30 334 C 200 258, 275 474, 515 394 C 770 320, 925 158, 1175 205 C 1350 228, 1508 112, 1630 52" />
+    <path d="M -30 340 C 205 268, 270 481, 510 402 C 767 330, 920 167, 1170 214 C 1347 236, 1512 123, 1632 63" />
+    <path d="M -30 346 C 210 278, 265 488, 505 410 C 764 340, 915 176, 1165 223 C 1344 244, 1516 134, 1634 74" />
+    <path d="M -30 352 C 215 288, 260 495, 500 418 C 761 350, 910 185, 1160 232 C 1341 252, 1520 145, 1636 85" />
+    <path d="M -30 358 C 220 298, 255 502, 495 426 C 758 360, 905 194, 1155 241 C 1338 260, 1524 156, 1638 96" />
+    <path d="M -30 364 C 225 308, 250 509, 490 434 C 755 370, 900 203, 1150 250 C 1335 268, 1528 167, 1640 107" />
+    <path d="M -30 370 C 230 318, 245 516, 485 442 C 752 380, 895 212, 1145 259 C 1332 276, 1532 178, 1642 118" />
+    <path d="M -30 376 C 235 328, 240 523, 480 450 C 749 390, 890 221, 1140 268 C 1329 284, 1536 189, 1644 129" />
+  </g>
+
+  <!-- Sweeping double-layer bottom wave banner -->
+  <path d="M 0 882 C 275 882, 425 1072, 640 1084 C 855 1096, 1020 924, 1320 1120 L 0 1120 Z" fill="url(#bottomBackWave)" />
+  <path d="M 0 894 C 255 894, 415 1092, 635 1102 C 845 1112, 985 955, 1265 1120 L 0 1120 Z" fill="url(#bottomFrontWave)" />
+
+  <!-- Centered Gold Rosette Ribbon Medal Seal (positioned at x=800, y=858) -->
+  <g transform="translate(800, 858)">
+    <!-- Swallowtail Navy & Sky Ribbons -->
+    <polygon points="-32,26 -4,34 -26,118 -38,96 -58,108" fill="url(#ribbonLeft)" />
+    <polygon points="32,26 4,34 26,118 38,96 58,108" fill="url(#ribbonRight)" />
+    <polygon points="-18,32 0,34 -8,108 -18,92 -30,104" fill="#1D4ED8" opacity="0.85" />
+    <polygon points="18,32 0,34 8,108 18,92 30,104" fill="#2563EB" opacity="0.85" />
+
+    <!-- Scalloped / Sunburst Gold Outer Seal -->
+    <g fill="url(#sealGoldOuter)">
+      <circle cx="0" cy="0" r="50" />
+      <rect x="-46" y="-46" width="92" height="92" rx="14" transform="rotate(15)" />
+      <rect x="-46" y="-46" width="92" height="92" rx="14" transform="rotate(45)" />
+      <rect x="-46" y="-46" width="92" height="92" rx="14" transform="rotate(75)" />
+    </g>
+
+    <!-- Subtle inner embossing ring & gold medallion core -->
+    <circle cx="0" cy="0" r="42" fill="#EAB308" />
+    <circle cx="0" cy="0" r="37" fill="url(#sealGoldInner)" />
+    <circle cx="0" cy="0" r="31" stroke="#CA8A04" stroke-width="1.4" stroke-opacity="0.45" />
+  </g>
+</svg>

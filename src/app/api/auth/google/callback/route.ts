@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
-import { setSessionCookies } from "@/server/auth/session";
+import { isPlatformAdminEmail, setSessionCookies } from "@/server/auth/session";
 import { findOrCreateGoogleUser } from "@/server/services/auth.service";
 
 export async function GET(request: NextRequest) {
@@ -69,10 +69,14 @@ export async function GET(request: NextRequest) {
     const firstWorkspaceId = result.workspaces[0]?.businessId;
     await setSessionCookies(result.session.jwt, result.session.expiresAt, firstWorkspaceId);
 
-    const target =
-      result.workspaces.length > 0
-        ? `/u/${result.user._id.toString()}/dashboard`
-        : "/onboarding";
+    const isAdmin = isPlatformAdminEmail(result.user.email, result.user.systemRole);
+    const target = isAdmin
+      ? "/admin"
+      : result.user.systemRole === "LEARNER"
+        ? "/learn"
+        : result.workspaces.length > 0
+          ? `/u/${result.user._id.toString()}/dashboard`
+          : "/onboarding";
     return NextResponse.redirect(new URL(target, appUrl));
   } catch {
     return NextResponse.redirect(new URL("/sign-in?error=oauth_failed", appUrl));

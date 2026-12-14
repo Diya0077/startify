@@ -2,6 +2,7 @@ export type ElementorWidgetType =
   | "hero"
   | "about"
   | "services"
+  | "courses"
   | "gallery"
   | "testimonials"
   | "faqs"
@@ -139,6 +140,7 @@ export function nextTreeNodeId(prefix: string): string {
 export function buildDefaultLayoutTree(sections?: {
   sectionOrder?: string[];
   showServices?: boolean;
+  showCourses?: boolean;
   showGallery?: boolean;
   showTestimonials?: boolean;
   showFaqs?: boolean;
@@ -172,6 +174,7 @@ export function buildDefaultLayoutTree(sections?: {
     hero: "Hero Banner",
     about: "About Business",
     services: "Programs & Services Grid",
+    courses: "Courses Catalog (LMS)",
     gallery: "Photo Gallery",
     testimonials: "Client Reviews",
     faqs: "FAQs Accordion",
@@ -180,6 +183,7 @@ export function buildDefaultLayoutTree(sections?: {
 
   for (const key of order) {
     if (key === "services" && sections?.showServices === false) continue;
+    if (key === "courses" && sections?.showCourses === false) continue;
     if (key === "gallery" && sections?.showGallery === false) continue;
     if (key === "testimonials" && sections?.showTestimonials === false) continue;
     if (key === "faqs" && sections?.showFaqs === false) continue;
@@ -189,6 +193,7 @@ export function buildDefaultLayoutTree(sections?: {
       key === "hero" ||
       key === "about" ||
       key === "services" ||
+      key === "courses" ||
       key === "gallery" ||
       key === "testimonials" ||
       key === "faqs" ||
@@ -463,6 +468,9 @@ export function resolveStorefrontHref(
     return raw;
   }
   if (raw.startsWith("/site/")) {
+    return raw;
+  }
+  if (raw === "/learn" || raw.startsWith("/learn/") || raw.startsWith("/learn?")) {
     return raw;
   }
   if (raw.startsWith("/#")) {

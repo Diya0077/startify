@@ -16,6 +16,7 @@ import { sha256 } from "@/server/security/crypto";
 import { AppError } from "@/server/security/http";
 import { recordAuditLog } from "./audit.service";
 import { getBusinessEntitlements, getWorkspaceUsageSnapshot } from "./entitlement.service";
+import { processLmsRazorpayWebhookEvent } from "./lms.service";
 import { sendTransactionalEmail } from "./notification.service";
 
 function getConfiguredRazorpayPlanId(planId: PlanId, interval: BillingInterval): string | undefined {
@@ -321,6 +322,12 @@ export async function processRazorpayWebhook(params: {
           notes?: Record<string, string>;
         };
       };
+      refund?: {
+        entity?: {
+          id?: string;
+          payment_id?: string;
+        };
+      };
       subscription?: {
         entity?: {
           id: string;
@@ -344,8 +351,17 @@ export async function processRazorpayWebhook(params: {
   const eventType = payload.event;
   const subEntity = payload.payload?.subscription?.entity;
   const payEntity = payload.payload?.payment?.entity;
+  const refundEntity = payload.payload?.refund?.entity;
 
-  if (subEntity?.id) {
+  if (payEntity?.notes?.flow === "LMS_COURSE_PURCHASE" || eventType === "refund.processed") {
+    await processLmsRazorpayWebhookEvent({
+      eventType,
+      paymentId: payEntity?.id,
+      orderId: payEntity?.order_id,
+      refundPaymentId: refundEntity?.payment_id,
+      notes: payEntity?.notes,
+    });
+  } else if (subEntity?.id) {
     const subscription = await Subscription.findOne({ razorpaySubscriptionId: subEntity.id });
     if (subscription) {
       if (eventType === "subscription.activated" || eventType === "subscription.charged") {

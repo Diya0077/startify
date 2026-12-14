@@ -33,6 +33,7 @@ import {
   ExternalLink,
   FilePlus2,
   Globe,
+  GraduationCap,
   Heading as HeadingIcon,
   HelpCircle,
   Image as ImageIcon,
@@ -90,6 +91,7 @@ import { MediaUploader } from "@/components/media/media-uploader";
 import {
   StorefrontRenderer,
   type NavbarConfig,
+  type StorefrontCourseItem,
   type StorefrontServiceItem,
 } from "@/components/site/storefront-renderer";
 import { ColorPickerField } from "@/components/website-builder/color-picker-field";
@@ -105,6 +107,7 @@ import {
 } from "@/components/site/social-brand-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -225,6 +228,7 @@ const PALETTE_TILES: PaletteTileDef[] = [
   // Dynamic Business Sections
   { key: "widget:hero", label: "Hero Section", hint: "Banner + media", group: "business", icon: LayoutTemplate },
   { key: "widget:services", label: "Programs Grid", hint: "Catalog & plans", group: "business", icon: LayoutGrid },
+  { key: "widget:courses", label: "Courses (LMS)", hint: "LMS courses & sign-up", group: "business", icon: GraduationCap },
   { key: "widget:pricing", label: "Pricing Table", hint: "Plans & tiers", group: "business", icon: BadgeDollarSign },
   { key: "widget:booking", label: "Booking Block", hint: "Appointment CTA", group: "business", icon: CalendarCheck },
   { key: "widget:payment", label: "Payment Box", hint: "UPI / QR / Razorpay", group: "business", icon: CreditCard },
@@ -363,6 +367,7 @@ function createNodeFromPaletteKey(
     hero: "Hero Banner",
     about: "About Business",
     services: "Programs & Services Grid",
+    courses: "Courses Catalog (LMS)",
     gallery: "Photo Gallery",
     testimonials: "Client Reviews",
     faqs: "FAQs Accordion",
@@ -396,6 +401,10 @@ function createNodeFromPaletteKey(
     spacer: { height: 32 },
     video: { heading: "Watch Overview", videoUrl: "" },
     pricing: { heading: "Choose Your Plan" },
+    courses: {
+      heading: "Featured Courses & Cohorts",
+      subheadline: "Learn step-by-step with video modules, downloadable resources, and Startify student access.",
+    },
     booking: { heading: "Book an Appointment", buttonText: "Schedule Now", buttonHref: "#services" },
     payment: { heading: "Pay Online", paymentAmount: 499, paymentDescription: "Pay securely via UPI, QR Code, or Razorpay." },
     social: { socialLinks: [{ platform: "Instagram", url: "https://instagram.com" }, { platform: "YouTube", url: "https://youtube.com" }] },
@@ -430,6 +439,7 @@ export default function WebsiteBuilderPage() {
     currency: "INR",
   });
   const [services, setServices] = useState<StorefrontServiceItem[]>([]);
+  const [courses, setCourses] = useState<StorefrontCourseItem[]>([]);
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [activeTab, setActiveTab] = useState<"elements" | "layers" | "inspect" | "templates" | "theme">("elements");
   const [selectedBlock, setSelectedBlock] = useState<string>("root");
@@ -447,6 +457,8 @@ export default function WebsiteBuilderPage() {
   const [paymentsOpen, setPaymentsOpen] = useState(false);
   const [aiBuilderOpen, setAiBuilderOpen] = useState(false);
   const [autosaveStatus, setAutosaveStatus] = useState<"saved" | "saving" | "unsaved">("saved");
+  const [deletePageTarget, setDeletePageTarget] = useState<CustomPageDoc | null>(null);
+  const [deletingPage, setDeletingPage] = useState(false);
 
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -461,10 +473,13 @@ export default function WebsiteBuilderPage() {
     await Promise.resolve();
     setLoading(true);
     try {
-      const [siteRes, pagesRes, svcRes, bizRes] = await Promise.all([
+      const [siteRes, pagesRes, svcRes, coursesRes, bizRes] = await Promise.all([
         apiFetch<{ website: WebsiteDoc }>("/api/website"),
         apiFetch<{ pages: CustomPageDoc[] }>("/api/website/pages"),
         apiFetch<{ items: StorefrontServiceItem[] }>("/api/services"),
+        apiFetch<{ courses: Array<StorefrontCourseItem & { status?: string }> }>("/api/lms/courses").catch(
+          () => ({ courses: [] })
+        ),
         apiFetch<{ business: { industry: string; currency: string } }>("/api/business"),
       ]);
       const w = siteRes.website;
@@ -492,6 +507,7 @@ export default function WebsiteBuilderPage() {
       setSite(w);
       setCustomPages(pagesRes.pages);
       setServices(svcRes.items);
+      setCourses((coursesRes.courses ?? []).filter((c) => !c.status || c.status === "PUBLISHED"));
       setBusinessMeta({
         industry: bizRes.business?.industry ?? "SALON",
         currency: bizRes.business?.currency ?? "INR",
@@ -617,8 +633,9 @@ export default function WebsiteBuilderPage() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) {
@@ -889,61 +906,47 @@ export default function WebsiteBuilderPage() {
     }
   }
 
-  function handleApplyTemplate(tpl: WebsiteTemplatePreset) {
+  async function handleApplyTemplate(tpl: WebsiteTemplatePreset) {
     if (!site) return;
-    const defaultTree = buildDefaultLayoutTree({
-      sectionOrder: ["hero", "about", "services", "gallery", "testimonials", "faqs", "contact"],
-      showServices: true,
-      showGallery: true,
-      showTestimonials: true,
-      showFaqs: true,
-      showContactForm: true,
-    });
+    setSaving(true);
+    try {
+      const res = await apiFetch<{
+        website: WebsiteDoc;
+        pages: CustomPageDoc[];
+        services?: StorefrontServiceItem[];
+        courses?: StorefrontCourseItem[];
+      }>("/api/website/apply-template", {
+        method: "POST",
+        body: JSON.stringify({ templateId: tpl.id }),
+      });
 
-    setSite({
-      ...site,
-      templateId: tpl.id,
-      theme: {
-        primaryColor: tpl.primaryColor,
-        mode: tpl.mode,
-        fontStyle: tpl.fontStyle,
-      },
-      sections: {
-        ...site.sections,
-        navbar: {
-          ...(site.sections.navbar ?? DEFAULT_NAVBAR),
-          ctaLabel: tpl.ctaLabel,
-          links: tpl.navbarLinks.map((lnk) => ({
-            ...lnk,
-            href: resolveStorefrontHref(lnk.href, site.slug),
-          })),
-          showThemeToggle: true,
-        },
-        hero: {
-          headline: tpl.heroHeadline,
-          subheadline: tpl.heroSubheadline,
-          ctaText: tpl.heroCtaText,
-          heroImageUrl: tpl.heroImageUrl,
-        },
-        about: {
-          title: tpl.aboutTitle,
-          body: tpl.aboutBody,
-        },
-        testimonials: tpl.testimonials,
-        faqs: tpl.faqs,
-        showServices: true,
-        showPricing: true,
-        showTestimonials: true,
-        showFaqs: true,
-        showContactForm: true,
-        layoutTree: defaultTree,
-      },
-    });
-    setActivePageId("HOME");
-    setActiveTab("layers");
-    setSelectedBlock("widget-hero");
-    setAutosaveStatus("unsaved");
-    toast.success(`Applied "${tpl.name}" template! Click Save to keep changes.`);
+      const applied = res.website;
+      if (!applied.sections.layoutTree || !applied.sections.layoutTree.rootId) {
+        applied.sections.layoutTree = buildDefaultLayoutTree(applied.sections);
+      }
+
+      setSite(applied);
+      setCustomPages(res.pages ?? []);
+      if (res.services) {
+        setServices(res.services);
+      }
+      if (res.courses) {
+        setCourses(res.courses);
+      }
+      setActivePageId("HOME");
+      setActiveTab("layers");
+      setSelectedBlock("widget-hero");
+      setAutosaveStatus("saved");
+      toast.success(
+        tpl.sampleCourses?.length
+          ? `Applied "${tpl.name}" with About/Terms/Privacy pages & ${tpl.sampleCourses.length} LMS sample courses!`
+          : `Applied "${tpl.name}" template with standardized About/Terms/Privacy pages!`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to apply template");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleSaveAll(e?: React.FormEvent) {
@@ -1061,15 +1064,23 @@ export default function WebsiteBuilderPage() {
     }
   }
 
-  async function handleDeleteCustomPage(page: CustomPageDoc) {
-    if (!window.confirm(`Delete page "${page.title}"?`)) return;
+  function handleDeleteCustomPage(page: CustomPageDoc) {
+    setDeletePageTarget(page);
+  }
+
+  async function confirmDeleteCustomPage() {
+    if (!deletePageTarget) return;
+    setDeletingPage(true);
     try {
-      await apiFetch(`/api/website/pages/${page.id}`, { method: "DELETE" });
-      setCustomPages((prev) => prev.filter((p) => p.id !== page.id));
-      if (activePageId === page.id) setActivePageId("HOME");
+      await apiFetch(`/api/website/pages/${deletePageTarget.id}`, { method: "DELETE" });
+      setCustomPages((prev) => prev.filter((p) => p.id !== deletePageTarget.id));
+      if (activePageId === deletePageTarget.id) setActivePageId("HOME");
+      setDeletePageTarget(null);
       toast.success("Page deleted");
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Delete failed");
+    } finally {
+      setDeletingPage(false);
     }
   }
 
@@ -1479,7 +1490,7 @@ export default function WebsiteBuilderPage() {
                 onClick={() => setAiBuilderOpen(true)}
                 className="h-7 rounded-md border-primary/40 bg-primary/5 px-2.5 text-xs font-semibold text-primary hover:bg-primary/10"
               >
-                <Sparkles className="mr-1 h-3.5 w-3.5" /> Gemini AI Studio
+                <Sparkles className="mr-1 h-3.5 w-3.5" /> AI Studio
               </Button>
             </div>
             <p className="hidden text-[11px] text-muted-foreground lg:block">
@@ -1921,22 +1932,176 @@ export default function WebsiteBuilderPage() {
                               }}
                             />
                           </div>
-                          <div className="space-y-1">
-                            <Label className="text-xs">Primary CTA Text</Label>
-                            <Input
-                              value={selectedNode.settings?.buttonText ?? site.sections.hero.ctaText}
-                              onChange={(e) => {
-                                updateWidgetSettings(selectedNode.id, { buttonText: e.target.value });
+                          {(() => {
+                            const heroBtns = selectedNode.settings?.buttons ?? [
+                              {
+                                id: "hero-primary",
+                                text: selectedNode.settings?.buttonText || site.sections.hero.ctaText,
+                                href: selectedNode.settings?.buttonHref || "#contact",
+                                variant: "solid" as const,
+                              },
+                              ...(site.sections.showServices
+                                ? [
+                                    {
+                                      id: "hero-secondary",
+                                      text: "Explore Services",
+                                      href: "#services",
+                                      variant: "outline" as const,
+                                    },
+                                  ]
+                                : []),
+                            ];
+
+                            const updateHeroButtons = (next: typeof heroBtns) => {
+                              updateWidgetSettings(selectedNode.id, {
+                                buttons: next,
+                                ...(next[0]
+                                  ? { buttonText: next[0].text, buttonHref: next[0].href }
+                                  : {}),
+                              });
+                              if (next[0]) {
                                 setSite({
                                   ...site,
                                   sections: {
                                     ...site.sections,
-                                    hero: { ...site.sections.hero, ctaText: e.target.value },
+                                    hero: { ...site.sections.hero, ctaText: next[0].text },
                                   },
                                 });
-                              }}
-                            />
-                          </div>
+                              }
+                            };
+
+                            return (
+                              <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-2.5">
+                                <div className="flex items-center justify-between">
+                                  <Label className="text-xs font-bold">
+                                    Hero Buttons & Hyperlinks ({heroBtns.length})
+                                  </Label>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="outline"
+                                    onClick={() =>
+                                      updateHeroButtons([
+                                        ...heroBtns,
+                                        {
+                                          id: `hero-btn-${heroBtns.length + 1}-${Date.now().toString(36)}`,
+                                          text: "New Button",
+                                          href: "#contact",
+                                          variant: heroBtns.length % 2 === 1 ? "outline" : "solid",
+                                        },
+                                      ])
+                                    }
+                                  >
+                                    <Plus className="mr-1 h-3 w-3" /> Add
+                                  </Button>
+                                </div>
+                                {heroBtns.map((btn, idx) => (
+                                  <div
+                                    key={btn.id || idx}
+                                    className="space-y-1.5 rounded-lg border border-border/60 bg-background p-2"
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <Input
+                                        value={btn.text}
+                                        placeholder="Button Label"
+                                        className="h-7 text-xs"
+                                        onChange={(e) => {
+                                          const next = heroBtns.map((b, i) =>
+                                            i === idx ? { ...b, text: e.target.value } : b
+                                          );
+                                          updateHeroButtons(next);
+                                        }}
+                                      />
+                                      <Button
+                                        type="button"
+                                        size="icon-xs"
+                                        variant="ghost"
+                                        className="text-destructive"
+                                        onClick={() =>
+                                          updateHeroButtons(heroBtns.filter((_, i) => i !== idx))
+                                        }
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </Button>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <Input
+                                        value={btn.href}
+                                        placeholder="#contact, /courses, https://..."
+                                        className="h-7 text-xs font-mono"
+                                        onChange={(e) => {
+                                          const next = heroBtns.map((b, i) =>
+                                            i === idx ? { ...b, href: e.target.value } : b
+                                          );
+                                          updateHeroButtons(next);
+                                        }}
+                                      />
+                                      <Select
+                                        value=""
+                                        onValueChange={(val) => {
+                                          if (!val) return;
+                                          const next = heroBtns.map((b, i) =>
+                                            i === idx ? { ...b, href: val } : b
+                                          );
+                                          updateHeroButtons(next);
+                                        }}
+                                      >
+                                        <SelectTrigger className="h-7 text-[11px]">
+                                          <SelectValue placeholder="Pick Page / Section" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          <SelectItem value="#contact">Contact Section</SelectItem>
+                                          <SelectItem value="#services">Services / Programs</SelectItem>
+                                          <SelectItem value="#courses">Courses Section</SelectItem>
+                                          <SelectItem value="/courses">All Courses Page</SelectItem>
+                                          <SelectItem value="#reviews">Reviews Section</SelectItem>
+                                          <SelectItem value="#faqs">FAQs Section</SelectItem>
+                                          <SelectItem value="/learn/sign-up">Student Sign Up</SelectItem>
+                                          {customPages.map((pg) => (
+                                            <SelectItem key={pg.id} value={`/${pg.slug}`}>
+                                              Page: {pg.title}
+                                            </SelectItem>
+                                          ))}
+                                        </SelectContent>
+                                      </Select>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant={btn.variant !== "outline" ? "default" : "outline"}
+                                        className="h-6 flex-1 text-[10px]"
+                                        onClick={() =>
+                                          updateHeroButtons(
+                                            heroBtns.map((b, i) =>
+                                              i === idx ? { ...b, variant: "solid" } : b
+                                            )
+                                          )
+                                        }
+                                      >
+                                        Solid
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant={btn.variant === "outline" ? "default" : "outline"}
+                                        className="h-6 flex-1 text-[10px]"
+                                        onClick={() =>
+                                          updateHeroButtons(
+                                            heroBtns.map((b, i) =>
+                                              i === idx ? { ...b, variant: "outline" } : b
+                                            )
+                                          )
+                                        }
+                                      >
+                                        Outline
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
                           <div className="space-y-1">
                             <Label className="text-xs">Hero Banner (ImageKit / Unsplash)</Label>
                             <MediaUploader
@@ -2002,6 +2167,43 @@ export default function WebsiteBuilderPage() {
                               }}
                             />
                           </div>
+                        </>
+                      )}
+
+                      {selectedNode.widgetType === "courses" && (
+                        <>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Courses Section Heading</Label>
+                            <Input
+                              placeholder="Featured Courses & Cohorts"
+                              value={selectedNode.settings?.heading ?? ""}
+                              onChange={(e) =>
+                                updateWidgetSettings(selectedNode.id, { heading: e.target.value })
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Subheadline</Label>
+                            <Textarea
+                              rows={2}
+                              placeholder="Learn step-by-step with video modules and student access..."
+                              value={selectedNode.settings?.subheadline ?? ""}
+                              onChange={(e) =>
+                                updateWidgetSettings(selectedNode.id, { subheadline: e.target.value })
+                              }
+                            />
+                          </div>
+                          <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3 text-xs text-muted-foreground">
+                            Visitors automatically see <strong>Student Sign Up</strong> (`/learn/sign-up`),{" "}
+                            <strong>Student Login</strong>, and live enrollment cards for your{" "}
+                            <strong>{courses.length}</strong> published LMS course(s).
+                          </div>
+                          <Link
+                            href={`/u/${uid}/dashboard/courses`}
+                            className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-primary/40 bg-primary/5 text-xs font-semibold text-primary hover:bg-primary/10"
+                          >
+                            Manage Courses & Curriculum in LMS →
+                          </Link>
                         </>
                       )}
 
@@ -3547,7 +3749,6 @@ export default function WebsiteBuilderPage() {
                     setSite({ ...site, theme: { ...site.theme, mode: nextMode } })
                   }
                   treeOverride={activeCustomPage ? tree : undefined}
-                  customPageTitle={activeCustomPage?.title}
                   site={{
                     slug: site.slug,
                     templateId: site.templateId,
@@ -3557,6 +3758,7 @@ export default function WebsiteBuilderPage() {
                     branding: site.branding,
                     sections: site.sections,
                     services,
+                    courses,
                   }}
                 />
               </div>
@@ -3669,6 +3871,22 @@ export default function WebsiteBuilderPage() {
         onOpenChange={setAiBuilderOpen}
         currentTree={tree}
         onApplyLayoutTree={(nextTree) => updateTree(nextTree)}
+      />
+
+      <ConfirmAlertDialog
+        open={Boolean(deletePageTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeletePageTarget(null);
+        }}
+        title="Delete Website Page?"
+        description={
+          deletePageTarget
+            ? `Delete page "${deletePageTarget.title}"? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete Page"
+        loading={deletingPage}
+        onConfirm={confirmDeleteCustomPage}
       />
     </div>
   );

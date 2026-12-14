@@ -6,6 +6,7 @@ export const elementorWidgetTypeSchema = z.enum([
   "hero",
   "about",
   "services",
+  "courses",
   "gallery",
   "testimonials",
   "faqs",

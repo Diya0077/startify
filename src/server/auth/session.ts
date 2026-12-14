@@ -20,7 +20,7 @@ export interface AuthenticatedSession {
     email: string;
     avatar?: string;
     emailVerified: boolean;
-    systemRole: "USER" | "SUPER_ADMIN";
+    systemRole: "USER" | "SUPER_ADMIN" | "LEARNER";
     isPlatformAdmin: boolean;
     status: "ACTIVE" | "SUSPENDED";
   };

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import nodemailer from "nodemailer";
 import { render } from "@react-email/components";
 import type { ReactElement } from "react";
@@ -46,6 +48,9 @@ export async function deliverEmail(params: {
   html: string;
   replyTo?: string;
 }): Promise<{ status: "SENT" | "SKIPPED" | "FAILED"; error?: string }> {
+  const logoPath = path.join(process.cwd(), "public", "logo.png");
+  const needsLogo = params.html.includes("cid:startify-logo") && fs.existsSync(logoPath);
+
   // 1. Prefer Gmail App Password via Nodemailer as requested
   const transporter = getGmailTransporter();
   if (transporter) {
@@ -55,6 +60,17 @@ export async function deliverEmail(params: {
         to: params.to,
         subject: params.subject,
         html: params.html,
+        ...(needsLogo
+          ? {
+              attachments: [
+                {
+                  filename: "logo.png",
+                  path: logoPath,
+                  cid: "startify-logo",
+                },
+              ],
+            }
+          : {}),
         ...(params.replyTo ? { replyTo: params.replyTo } : {}),
       });
       return { status: "SENT" };
@@ -75,6 +91,17 @@ export async function deliverEmail(params: {
         to: params.to,
         subject: params.subject,
         html: params.html,
+        ...(needsLogo
+          ? {
+              attachments: [
+                {
+                  filename: "logo.png",
+                  content: fs.readFileSync(logoPath),
+                  contentId: "startify-logo",
+                },
+              ],
+            }
+          : {}),
         ...(params.replyTo ? { replyTo: params.replyTo } : {}),
       });
       if (res.error) {

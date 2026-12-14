@@ -3,7 +3,7 @@ import { Types } from "mongoose";
 import { connectDB } from "@/server/db/mongoose";
 import { OtpVerificationEmail } from "@/server/emails/OtpVerificationEmail";
 import { renderEmailTemplate } from "@/server/integrations/mailer";
-import { User } from "@/server/models";
+import { LearnerProfile, User } from "@/server/models";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
 import { createUserSession, isPlatformAdminEmail, revokeAllUserSessions } from "@/server/auth/session";
 import { generateSecureToken, sha256 } from "@/server/security/crypto";
@@ -24,6 +24,7 @@ export async function registerUser(params: {
   name: string;
   email: string;
   password: string;
+  accountType?: "BUSINESS" | "LEARNER";
   ipAddress?: string;
   userAgent?: string;
 }) {
@@ -41,6 +42,8 @@ export async function registerUser(params: {
   const otp = generateSixDigitOtp();
   const otpHash = sha256(otp);
 
+  const isAdmin = isPlatformAdminEmail(normalizedEmail);
+
   const user = await User.create({
     name: params.name.trim(),
     email: normalizedEmail,
@@ -50,8 +53,13 @@ export async function registerUser(params: {
     emailVerificationOtpHash: otpHash,
     emailVerificationExpires: new Date(Date.now() + 10 * 60 * 1000),
     authenticationProviders: ["credentials"],
+    systemRole: isAdmin ? "SUPER_ADMIN" : params.accountType === "LEARNER" ? "LEARNER" : "USER",
     status: "ACTIVE",
   });
+
+  if (params.accountType === "LEARNER") {
+    await LearnerProfile.create({ userId: user._id });
+  }
 
   const session = await createUserSession({
     userId: user._id.toString(),
@@ -91,6 +99,8 @@ export async function registerUser(params: {
       name: user.name,
       email: user.email,
       emailVerified: user.emailVerified,
+      systemRole: user.systemRole,
+      isPlatformAdmin: isAdmin,
     },
     session,
     verificationTokenDev: process.env.NODE_ENV !== "production" ? rawVerifyToken : undefined,
@@ -159,6 +169,7 @@ export async function loginUser(params: {
       email: user.email,
       avatar: user.avatar,
       emailVerified: Boolean(user.emailVerified),
+      systemRole: user.systemRole ?? "USER",
       isPlatformAdmin: isPlatformAdminEmail(user.email, user.systemRole),
     },
     workspaces,
@@ -186,7 +197,13 @@ export async function verifyEmailByToken(token: string) {
   user.emailVerificationExpires = undefined;
   await user.save();
 
-  return { verified: true, email: user.email };
+  return {
+    verified: true,
+    email: user.email,
+    userId: user._id.toString(),
+    systemRole: user.systemRole ?? "USER",
+    isPlatformAdmin: isPlatformAdminEmail(user.email, user.systemRole),
+  };
 }
 
 export async function verifyEmailByOtp(email: string, otp: string) {
@@ -211,7 +228,13 @@ export async function verifyEmailByOtp(email: string, otp: string) {
   user.emailVerificationExpires = undefined;
   await user.save();
 
-  return { verified: true, email: user.email, userId: user._id.toString() };
+  return {
+    verified: true,
+    email: user.email,
+    userId: user._id.toString(),
+    systemRole: user.systemRole ?? "USER",
+    isPlatformAdmin: isPlatformAdminEmail(user.email, user.systemRole),
+  };
 }
 
 export async function resendVerificationOtp(email: string) {
@@ -276,7 +299,7 @@ export async function requestPasswordReset(email: string) {
     type: "PASSWORD_RESET",
     to: user.email,
     subject: "Reset your Startify password",
-    html: `<p>Hi ${user.name},</p><p>Reset your password using <a href="${resetUrl}">this link</a>. It expires in 1 hour.</p>`,
+    html: `<div style="background:#f1f5f9;padding:32px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"><div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;"><div style="background:linear-gradient(135deg,#1d4ed8 0%,#2563eb 52%,#06b6d4 100%);padding:24px 32px;text-align:center;"><div style="display:inline-block;padding:6px;border-radius:14px;background:#ffffff;margin-bottom:10px;"><img src="cid:startify-logo" alt="Startify" width="40" height="40" style="display:block;border-radius:8px;" /></div><h1 style="color:#ffffff;font-size:21px;font-weight:800;margin:0;">Startify Password Reset</h1></div><div style="padding:32px;color:#334155;font-size:14px;line-height:22px;"><p style="margin:0 0 14px;">Hi ${user.name},</p><p style="margin:0 0 20px;">Click the button below to reset your Startify password. This link expires in 1 hour.</p><p style="text-align:center;margin:24px 0;"><a href="${resetUrl}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 24px;border-radius:10px;">Reset Password</a></p></div></div></div>`,
     idempotencyKey: `reset-${user._id.toString()}-${tokenHash.slice(0, 12)}`,
   });
 
@@ -378,6 +401,7 @@ export async function findOrCreateGoogleUser(profile: {
 }) {
   await connectDB();
   const normalizedEmail = profile.email.trim().toLowerCase();
+  const isAdmin = isPlatformAdminEmail(normalizedEmail);
   let user = await User.findOne({ email: normalizedEmail });
 
   if (!user) {
@@ -389,11 +413,15 @@ export async function findOrCreateGoogleUser(profile: {
       emailVerified: true,
       emailVerifiedAt: new Date(),
       authenticationProviders: ["google"],
+      systemRole: isAdmin ? "SUPER_ADMIN" : "USER",
       status: "ACTIVE",
     });
   } else {
     if (!user.authenticationProviders.includes("google")) {
       user.authenticationProviders.push("google");
+    }
+    if (isAdmin && user.systemRole !== "SUPER_ADMIN") {
+      user.systemRole = "SUPER_ADMIN";
     }
     user.googleId = user.googleId || profile.googleId;
     user.emailVerified = true;

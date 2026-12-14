@@ -22,6 +22,9 @@ export default async function UserDashboardLayout({
   if (auth.user.isPlatformAdmin) {
     redirect("/admin");
   }
+  if (auth.user.systemRole === "LEARNER") {
+    redirect("/learn");
+  }
 
   if (auth.userId !== uid) {
     redirect(`/u/${auth.userId}/dashboard`);

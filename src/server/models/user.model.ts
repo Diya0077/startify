@@ -15,7 +15,7 @@ export interface IUser extends Document {
   passwordResetExpires?: Date;
   authenticationProviders: Array<"credentials" | "google">;
   googleId?: string;
-  systemRole: "USER" | "SUPER_ADMIN";
+  systemRole: "USER" | "SUPER_ADMIN" | "LEARNER";
   status: "ACTIVE" | "SUSPENDED";
   lastLoginAt?: Date;
   createdAt: Date;
@@ -41,7 +41,7 @@ const UserSchema = new Schema<IUser>(
       default: ["credentials"],
     },
     googleId: { type: String, sparse: true },
-    systemRole: { type: String, enum: ["USER", "SUPER_ADMIN"], default: "USER" },
+    systemRole: { type: String, enum: ["USER", "SUPER_ADMIN", "LEARNER"], default: "USER" },
     status: { type: String, enum: ["ACTIVE", "SUSPENDED"], default: "ACTIVE" },
     lastLoginAt: { type: Date },
   },

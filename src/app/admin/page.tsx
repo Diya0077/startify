@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   DollarSign,
   ExternalLink,
+  FolderTree,
   Globe,
   Inbox,
   LayoutDashboard,
@@ -20,10 +21,12 @@ import {
   Mail,
   MailOpen,
   Menu,
+  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -87,7 +90,20 @@ interface AdminOverviewData {
   }>;
 }
 
-type AdminTab = "overview" | "users" | "businesses" | "messages" | "analytics";
+interface AdminCategoryItem {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  accentColor: string;
+  isBuiltIn: boolean;
+  isActive: boolean;
+  businessCount: number;
+  defaultServiceCount: number;
+  templateId: string | null;
+}
+
+type AdminTab = "overview" | "users" | "businesses" | "categories" | "messages" | "analytics";
 
 export default function AdminDashboardPage() {
   const router = useRouter();
@@ -99,10 +115,20 @@ export default function AdminDashboardPage() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState("");
   const [bizSearch, setBizSearch] = useState("");
+  const [categories, setCategories] = useState<AdminCategoryItem[]>([]);
+  const [newCatName, setNewCatName] = useState("");
+  const [newCatDesc, setNewCatDesc] = useState("");
+  const [newCatColor, setNewCatColor] = useState("#2563EB");
+  const [savingCategory, setSavingCategory] = useState(false);
 
   const fetchOverview = useCallback(async () => {
-    const res = await apiFetch<AdminOverviewData>("/api/admin/overview");
-    return res;
+    const [overviewRes, catRes] = await Promise.all([
+      apiFetch<AdminOverviewData>("/api/admin/overview"),
+      apiFetch<{ categories: AdminCategoryItem[] }>("/api/admin/categories").catch(() => ({
+        categories: [],
+      })),
+    ]);
+    return { overviewRes, categories: catRes.categories };
   }, []);
 
   useEffect(() => {
@@ -110,7 +136,8 @@ export default function AdminDashboardPage() {
     fetchOverview()
       .then((res) => {
         if (active) {
-          setData(res);
+          setData(res.overviewRes);
+          setCategories(res.categories);
           setError(null);
         }
       })
@@ -132,11 +159,67 @@ export default function AdminDashboardPage() {
     setError(null);
     try {
       const res = await fetchOverview();
-      setData(res);
+      setData(res.overviewRes);
+      setCategories(res.categories);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Access denied");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCreateCategory(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    setSavingCategory(true);
+    try {
+      await apiFetch("/api/admin/categories", {
+        method: "POST",
+        body: JSON.stringify({
+          name: newCatName.trim(),
+          description: newCatDesc.trim(),
+          accentColor: newCatColor,
+        }),
+      });
+      const catRes = await apiFetch<{ categories: AdminCategoryItem[] }>("/api/admin/categories");
+      setCategories(catRes.categories);
+      setNewCatName("");
+      setNewCatDesc("");
+      toast.success("Category created");
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "Failed to create category");
+    } finally {
+      setSavingCategory(false);
+    }
+  }
+
+  async function handleToggleCategory(cat: AdminCategoryItem) {
+    setUpdatingId(cat.id);
+    try {
+      await apiFetch("/api/admin/categories", {
+        method: "PATCH",
+        body: JSON.stringify({ id: cat.id, isActive: !cat.isActive }),
+      });
+      const catRes = await apiFetch<{ categories: AdminCategoryItem[] }>("/api/admin/categories");
+      setCategories(catRes.categories);
+      toast.success(cat.isActive ? "Category hidden" : "Category enabled");
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "Update failed");
+    } finally {
+      setUpdatingId(null);
+    }
+  }
+
+  async function handleDeleteCategory(id: string) {
+    setUpdatingId(id);
+    try {
+      await apiFetch(`/api/admin/categories?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      setCategories((prev) => prev.filter((c) => c.id !== id));
+      toast.success("Category removed");
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "Delete failed");
+    } finally {
+      setUpdatingId(null);
     }
   }
 
@@ -290,6 +373,7 @@ export default function AdminDashboardPage() {
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "users", label: "Users", icon: Users, badge: data.stats.totalUsers },
     { id: "businesses", label: "Businesses & Domains", icon: Globe },
+    { id: "categories", label: "Categories", icon: FolderTree, badge: categories.length },
     { id: "messages", label: "Landing & Inquiries", icon: Inbox, badge: unreadCount },
     { id: "analytics", label: "Platform Analytics", icon: Activity },
   ];
@@ -702,6 +786,118 @@ export default function AdminDashboardPage() {
                   )}
                 </CardContent>
               </Card>
+            </div>
+          )}
+
+          {activeTab === "categories" && (
+            <div className="space-y-6">
+              <Card className="border-border/70 shadow-sm">
+                <CardHeader>
+                  <CardTitle className="text-base">Add Platform Category</CardTitle>
+                  <CardDescription>
+                    Create custom Startify categories or manage existing industry directories
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleCreateCategory} className="grid gap-3 sm:grid-cols-4">
+                    <Input
+                      required
+                      placeholder="Category name (e.g. Dental Studio)"
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                    />
+                    <Input
+                      placeholder="Short description..."
+                      value={newCatDesc}
+                      onChange={(e) => setNewCatDesc(e.target.value)}
+                      className="sm:col-span-2"
+                    />
+                    <div className="flex gap-2">
+                      <Input
+                        type="color"
+                        value={newCatColor}
+                        onChange={(e) => setNewCatColor(e.target.value)}
+                        className="w-12 p-1"
+                        title="Category accent color"
+                      />
+                      <Button type="submit" disabled={savingCategory} className="flex-1">
+                        <Plus className="mr-1.5 h-4 w-4" />
+                        Add Category
+                      </Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {categories.map((cat) => (
+                  <Card key={cat.id} className="border-border/70 shadow-sm">
+                    <CardContent className="space-y-3 p-5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="h-3.5 w-3.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: cat.accentColor }}
+                          />
+                          <div>
+                            <h3 className="font-bold text-sm">{cat.name}</h3>
+                            <p className="font-mono text-[11px] text-muted-foreground">{cat.slug}</p>
+                          </div>
+                        </div>
+                        <Badge variant={cat.isActive ? "default" : "secondary"} className="text-[10px]">
+                          {cat.isActive ? "Active" : "Hidden"}
+                        </Badge>
+                      </div>
+
+                      {cat.description && (
+                        <p className="line-clamp-2 text-xs text-muted-foreground">{cat.description}</p>
+                      )}
+
+                      <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                        <Badge variant="outline">{cat.businessCount} businesses</Badge>
+                        {cat.defaultServiceCount > 0 && (
+                          <Badge variant="outline">{cat.defaultServiceCount} default programs</Badge>
+                        )}
+                        {cat.templateId && <Badge variant="outline">Template: {cat.templateId}</Badge>}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setBizSearch(cat.slug);
+                            setActiveTab("businesses");
+                          }}
+                          className="h-7 rounded-lg text-xs"
+                        >
+                          View Businesses
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={updatingId === cat.id}
+                          onClick={() => void handleToggleCategory(cat)}
+                          className="h-7 rounded-lg text-xs"
+                        >
+                          {cat.isActive ? "Disable" : "Enable"}
+                        </Button>
+                        {!cat.isBuiltIn && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={updatingId === cat.id}
+                            onClick={() => void handleDeleteCategory(cat.id)}
+                            className="h-7 rounded-lg text-xs text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
             </div>
           )}
 

@@ -54,9 +54,12 @@ export async function proxy(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const payload = await verifySessionJwt(token);
 
-  const isProtected = PROTECTED_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(prefix)
-  );
+  const isProtected =
+    PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix)) ||
+    (pathname === "/learn" ||
+      (pathname.startsWith("/learn/") &&
+        !pathname.startsWith("/learn/sign-in") &&
+        !pathname.startsWith("/learn/sign-up")));
   const isAuthOrLanding = AUTH_ONLY_PUBLIC_PATHS.includes(pathname);
 
   if (isProtected && !payload) {

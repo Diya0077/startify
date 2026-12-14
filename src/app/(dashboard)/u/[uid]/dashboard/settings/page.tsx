@@ -21,6 +21,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -115,6 +116,8 @@ function SettingsContent() {
       setLoading(false);
     }
   }, []);
+
+  const [cancelSubOpen, setCancelSubOpen] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -232,6 +235,8 @@ function SettingsContent() {
         currency: res.checkout.currency,
         name: "Startify",
         description: res.checkout.planName,
+        image: "https://startify.akashhalder.in/logo.png",
+        theme: { color: "#2563EB" },
         ...(res.checkout.subscriptionId
           ? { subscription_id: res.checkout.subscriptionId }
           : { order_id: res.checkout.orderId }),
@@ -266,14 +271,16 @@ function SettingsContent() {
     }
   }
 
-  async function handleCancelSubscription() {
-    if (!window.confirm("Schedule subscription cancellation at the end of the current billing cycle?")) {
-      return;
-    }
+  function handleCancelSubscription() {
+    setCancelSubOpen(true);
+  }
+
+  async function confirmCancelSubscription() {
     setSaving(true);
     try {
       await apiFetch("/api/subscriptions/cancel", { method: "POST" });
       toast.success("Cancellation scheduled");
+      setCancelSubOpen(false);
       await loadSettings();
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Failed to cancel");
@@ -721,6 +728,16 @@ function SettingsContent() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <ConfirmAlertDialog
+        open={cancelSubOpen}
+        onOpenChange={setCancelSubOpen}
+        title="Cancel Subscription?"
+        description="Schedule subscription cancellation at the end of the current billing cycle?"
+        confirmLabel="Confirm Cancellation"
+        loading={saving}
+        onConfirm={confirmCancelSubscription}
+      />
     </div>
   );
 }

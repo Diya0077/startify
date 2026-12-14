@@ -191,6 +191,8 @@ export function PublicPaymentWidget({
         currency: order.currency,
         name: effectivePayee,
         description: heading,
+        image: "https://startify.akashhalder.in/logo.png",
+        theme: { color: "#2563EB" },
         order_id: order.orderId,
         prefill: { name: customerName || undefined },
         handler: async (resp: {

@@ -7,13 +7,16 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  BookOpen,
   CheckCircle2,
   Clock,
   Columns2,
   Copy,
   ExternalLink,
+  GraduationCap,
   GripVertical,
   Layers,
+  Link2,
   Mail,
   MapPin,
   Menu,
@@ -26,6 +29,7 @@ import {
   Star,
   Sun,
   Trash2,
+  UserPlus,
   X,
 } from "lucide-react";
 
@@ -135,6 +139,23 @@ export interface NavbarConfig {
   links: NavbarLinkItem[];
 }
 
+export interface StorefrontCourseItem {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle?: string;
+  description: string;
+  thumbnailUrl?: string;
+  instructorName: string;
+  priceMinor: number;
+  discountedPriceMinor?: number;
+  currency: string;
+  durationText?: string;
+  level: "Beginner" | "Intermediate" | "Advanced";
+  category?: string;
+  totalLessons: number;
+}
+
 export interface StorefrontServiceItem {
   id: string;
   name: string;
@@ -223,6 +244,7 @@ export interface StorefrontData {
     sectionOrder?: string[];
   };
   services: StorefrontServiceItem[];
+  courses?: StorefrontCourseItem[];
 }
 
 const DEFAULT_NAV_LINKS: NavbarLinkItem[] = [
@@ -490,7 +512,6 @@ export function StorefrontRenderer({
   onInlineUpdateWidget,
   onUpdateNavbar,
   treeOverride,
-  customPageTitle,
 }: {
   site: StorefrontData;
   isPreviewMode?: boolean;
@@ -503,10 +524,10 @@ export function StorefrontRenderer({
   onInlineUpdateWidget?: (nodeId: string, patch: Partial<WidgetSettings>) => void;
   onUpdateNavbar?: (patch: Partial<NavbarConfig>) => void;
   treeOverride?: LayoutTree;
-  customPageTitle?: string;
 }) {
   const [visitorModeOverride, setVisitorModeOverride] = useState<"light" | "dark" | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingHeroBtnLinkIdx, setEditingHeroBtnLinkIdx] = useState<number | null>(null);
 
   const effectiveMode = isPreviewMode
     ? site.theme.mode
@@ -1207,18 +1228,84 @@ export function StorefrontRenderer({
                           )}
                         </SmartLink>
                         {isPreviewMode && onInlineUpdateWidget && (
-                          <button
-                            type="button"
-                            title="Delete hero button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const next = heroButtons.filter((_, i) => i !== idx);
-                              onInlineUpdateWidget(node.id, { buttons: next });
-                            }}
-                            className="absolute -right-1.5 -top-1.5 z-20 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white opacity-0 shadow transition-opacity group-hover/hbtn:opacity-100"
+                          <div className="absolute -right-2 -top-2 z-20 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/hbtn:opacity-100">
+                            <button
+                              type="button"
+                              title={`Edit link (${hb.href || "#contact"})`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingHeroBtnLinkIdx((cur) => (cur === idx ? null : idx));
+                              }}
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-white shadow hover:bg-blue-700"
+                            >
+                              <Link2 className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete hero button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const next = heroButtons.filter((_, i) => i !== idx);
+                                onInlineUpdateWidget(node.id, { buttons: next });
+                                setEditingHeroBtnLinkIdx(null);
+                              }}
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-white shadow hover:bg-rose-700"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
+                        {isPreviewMode && onInlineUpdateWidget && editingHeroBtnLinkIdx === idx && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute left-0 top-full z-30 mt-2 w-64 rounded-xl border border-border bg-card p-2.5 text-foreground shadow-xl"
                           >
-                            <X className="h-3 w-3" />
-                          </button>
+                            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                              Button Hyperlink Target
+                            </p>
+                            <input
+                              type="text"
+                              value={hb.href}
+                              onChange={(e) => {
+                                const next = heroButtons.map((b, i) =>
+                                  i === idx ? { ...b, href: e.target.value } : b
+                                );
+                                onInlineUpdateWidget(node.id, { buttons: next });
+                              }}
+                              placeholder="#contact, /courses, https://..."
+                              className="h-8 w-full rounded-lg border border-border bg-background px-2 text-xs"
+                            />
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {[
+                                { label: "Contact", href: "#contact" },
+                                { label: "Services", href: "#services" },
+                                { label: "Courses", href: "/courses" },
+                                { label: "About", href: "/about" },
+                                { label: "Sign Up", href: "/learn/sign-up" },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.href}
+                                  type="button"
+                                  onClick={() => {
+                                    const next = heroButtons.map((b, i) =>
+                                      i === idx ? { ...b, href: preset.href } : b
+                                    );
+                                    onInlineUpdateWidget(node.id, { buttons: next });
+                                  }}
+                                  className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium hover:bg-primary/15 hover:text-primary"
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setEditingHeroBtnLinkIdx(null)}
+                                className="ml-auto rounded-md bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground"
+                              >
+                                Done
+                              </button>
+                            </div>
+                          </div>
                         )}
                       </div>
                     ))}
@@ -1300,6 +1387,203 @@ export function StorefrontRenderer({
             </div>
           </section>
         );
+
+      case "courses": {
+        const courseList = site.courses ?? [];
+        const coursesHref = `/site/${site.slug}/courses`;
+        const studentSignUpHref = `/learn/sign-up?next=${encodeURIComponent(coursesHref)}`;
+        const studentLoginHref = `/learn/sign-in?next=${encodeURIComponent(coursesHref)}`;
+        return (
+          <section id="courses" style={styleObj} className={`space-y-6 ${padCls}`}>
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>
+                  LMS & Online Courses
+                </p>
+                <InlineEditableText
+                  as="h2"
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={s.heading || "Featured Courses & Cohorts"}
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { heading: val })}
+                  className="text-xl font-extrabold tracking-tight @xl:text-3xl"
+                />
+                <InlineEditableText
+                  as="p"
+                  multiline
+                  editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
+                  value={
+                    s.subheadline ||
+                    "Learn step-by-step with video modules, downloadable resources, and Startify student access."
+                  }
+                  onChange={(val) => onInlineUpdateWidget?.(node.id, { subheadline: val })}
+                  className="text-xs text-muted-foreground @xl:text-sm"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <SmartLink
+                  href={studentSignUpHref}
+                  onClick={(e) => {
+                    if (isPreviewMode) e.preventDefault();
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3.5 text-xs font-semibold hover:bg-muted"
+                >
+                  <UserPlus className="h-3.5 w-3.5" style={{ color: accent }} />
+                  Student Sign Up
+                </SmartLink>
+                <SmartLink
+                  href={studentLoginHref}
+                  onClick={(e) => {
+                    if (isPreviewMode) e.preventDefault();
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3.5 text-xs font-semibold hover:bg-muted"
+                >
+                  <GraduationCap className="h-3.5 w-3.5" style={{ color: accent }} />
+                  Student Login
+                </SmartLink>
+                <SmartLink
+                  href={coursesHref}
+                  onClick={(e) => {
+                    if (isPreviewMode) e.preventDefault();
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                  style={{ backgroundColor: accent }}
+                >
+                  All Courses
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </SmartLink>
+              </div>
+            </div>
+
+            {courseList.length === 0 ? (
+              <Card className="border-dashed border-border/70 p-8 text-center text-sm text-muted-foreground">
+                Publish courses inside <strong>Courses (LMS)</strong> in your dashboard to showcase them live here.
+              </Card>
+            ) : (
+              <div className="grid gap-5 @xl:grid-cols-2 @4xl:grid-cols-3">
+                {courseList.map((course) => {
+                  const effectiveMinor =
+                    typeof course.discountedPriceMinor === "number"
+                      ? course.discountedPriceMinor
+                      : course.priceMinor;
+                  const hasDiscount =
+                    typeof course.discountedPriceMinor === "number" &&
+                    course.discountedPriceMinor < course.priceMinor;
+                  const detailHref = `/site/${site.slug}/courses/${course.slug || course.id}`;
+
+                  return (
+                    <Card
+                      key={course.id}
+                      className="group flex flex-col overflow-hidden rounded-2xl border-border/70 bg-card/90 p-0 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
+                    >
+                      <SmartLink
+                        href={detailHref}
+                        target={isPreviewMode ? "_blank" : undefined}
+                        onClick={(e) => {
+                          if (isPreviewMode) e.stopPropagation();
+                        }}
+                        className="relative block aspect-[16/9] w-full overflow-hidden bg-muted"
+                      >
+                        {course.thumbnailUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={course.thumbnailUrl}
+                            alt={course.title}
+                            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-full items-center justify-center"
+                            style={{ backgroundColor: `${accent}15`, color: accent }}
+                          >
+                            <GraduationCap className="h-10 w-10" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-transparent to-transparent" />
+                        <Badge className="absolute left-3 top-3 bg-background/90 text-foreground backdrop-blur">
+                          {course.level}
+                        </Badge>
+                        {course.category && (
+                          <Badge className="absolute right-3 top-3 bg-slate-900/80 text-white backdrop-blur">
+                            {course.category}
+                          </Badge>
+                        )}
+                        <span
+                          className="absolute bottom-3 right-3 rounded-full px-3 py-1 text-xs font-bold text-white shadow"
+                          style={{ backgroundColor: accent }}
+                        >
+                          {effectiveMinor === 0
+                            ? "Free"
+                            : formatMoney(effectiveMinor, course.currency || site.currency)}
+                        </span>
+                      </SmartLink>
+
+                      <CardContent className="flex flex-1 flex-col justify-between gap-4 p-5">
+                        <div className="space-y-2">
+                          <SmartLink
+                            href={detailHref}
+                            target={isPreviewMode ? "_blank" : undefined}
+                            onClick={(e) => {
+                              if (isPreviewMode) e.stopPropagation();
+                            }}
+                            className="hover:underline"
+                          >
+                            <h3 className="line-clamp-2 text-base font-bold leading-snug @xl:text-lg">
+                              {course.title}
+                            </h3>
+                          </SmartLink>
+                          {course.subtitle && (
+                            <p className="line-clamp-2 text-xs text-muted-foreground">{course.subtitle}</p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-muted-foreground">
+                            <span>By {course.instructorName}</span>
+                            <span className="inline-flex items-center gap-1">
+                              <BookOpen className="h-3 w-3" />
+                              {course.totalLessons} lessons
+                            </span>
+                            {course.durationText && (
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="h-3 w-3" />
+                                {course.durationText}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-border/60 pt-3">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-sm font-extrabold">
+                              {effectiveMinor === 0
+                                ? "Free"
+                                : formatMoney(effectiveMinor, course.currency || site.currency)}
+                            </span>
+                            {hasDiscount && (
+                              <span className="text-[11px] text-muted-foreground line-through">
+                                {formatMoney(course.priceMinor, course.currency || site.currency)}
+                              </span>
+                            )}
+                          </div>
+                          <SmartLink
+                            href={detailHref}
+                            target={isPreviewMode ? "_blank" : undefined}
+                            onClick={(e) => {
+                              if (isPreviewMode) e.stopPropagation();
+                            }}
+                            className="inline-flex h-8 items-center rounded-full px-3.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-90"
+                            style={{ backgroundColor: accent }}
+                          >
+                            Enroll Now
+                          </SmartLink>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      }
 
       case "services":
         return (
@@ -1969,6 +2253,20 @@ export function StorefrontRenderer({
                 </button>
               )}
 
+              {(site.courses?.length ?? 0) > 0 &&
+                !headerButtons.some((b) => b.href.includes("/learn")) && (
+                  <SmartLink
+                    href={`/learn/sign-up?next=${encodeURIComponent(`/site/${site.slug}/courses`)}`}
+                    onClick={(e) => {
+                      if (isPreviewMode) e.preventDefault();
+                    }}
+                    className="hidden h-9 items-center gap-1.5 rounded-full border border-border/80 bg-background/80 px-3.5 text-xs font-semibold text-foreground transition hover:bg-muted @lg:inline-flex"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" style={{ color: accent }} />
+                    Student Sign Up
+                  </SmartLink>
+                )}
+
               {headerButtons.map((btn, idx) => (
                 <div key={btn.id || idx} className="group/hdrbtn relative hidden @lg:inline-flex">
                   <SmartLink
@@ -2106,6 +2404,16 @@ export function StorefrontRenderer({
                             {item.label}
                           </SmartLink>
                         ))}
+                        {(site.courses?.length ?? 0) > 0 && (
+                          <SmartLink
+                            href={`/learn/sign-up?next=${encodeURIComponent(`/site/${site.slug}/courses`)}`}
+                            onClick={() => setSheetOpen(false)}
+                            className="flex items-center gap-2 rounded-xl border border-border/60 px-3 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted"
+                          >
+                            <UserPlus className="h-4 w-4" style={{ color: accent }} />
+                            Student Sign Up / Portal
+                          </SmartLink>
+                        )}
 
                         <div className="mt-auto space-y-2 border-t border-border/60 pt-4">
                           {navbar.showThemeToggle && (
@@ -2254,14 +2562,6 @@ export function StorefrontRenderer({
 
       {/* Recursive Layer-by-Layer Flexbox & Grid Canvas */}
       <main className="mx-auto max-w-6xl px-4 py-8 @lg:px-6 @lg:py-12">
-        {customPageTitle && (
-          <div className="mb-8 border-b border-border/60 pb-5">
-            <p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>
-              {site.branding.businessName}
-            </p>
-            <h1 className="mt-1 text-3xl font-black tracking-tight @xl:text-4xl">{customPageTitle}</h1>
-          </div>
-        )}
         {renderTreeNode(tree.rootId, 0, 1)}
       </main>
 

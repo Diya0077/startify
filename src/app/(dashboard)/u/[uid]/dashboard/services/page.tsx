@@ -7,6 +7,7 @@ import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { getServiceDisplayImage } from "@/lib/constants/industries";
 import { formatMoney, majorToMinor, minorToMajor } from "@/lib/money";
 import { MediaUploader } from "@/components/media/media-uploader";
+import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -86,6 +87,8 @@ export default function ServicesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ServiceItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const [form, setForm] = useState({
     name: "",
@@ -259,14 +262,22 @@ export default function ServicesPage() {
     }
   }
 
-  async function handleDelete(s: ServiceItem) {
-    if (!window.confirm(`Delete "${s.name}"?`)) return;
+  function handleDelete(s: ServiceItem) {
+    setDeleteTarget(s);
+  }
+
+  async function confirmDeleteService() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await apiFetch(`/api/services/${s.id}`, { method: "DELETE" });
+      await apiFetch(`/api/services/${deleteTarget.id}`, { method: "DELETE" });
       toast.success("Deleted");
+      setDeleteTarget(null);
       await loadData();
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Failed to delete");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -816,6 +827,22 @@ export default function ServicesPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmAlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="Delete Service / Program?"
+        description={
+          deleteTarget
+            ? `Are you sure you want to delete "${deleteTarget.name}"? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete"
+        loading={deleting}
+        onConfirm={confirmDeleteService}
+      />
     </div>
   );
 }

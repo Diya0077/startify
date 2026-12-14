@@ -57,12 +57,20 @@ export default function OnboardingPage() {
   useEffect(() => {
     let active = true;
     apiFetch<{
-      user: { id: string; email: string };
+      user: { id: string; email: string; systemRole?: string; isPlatformAdmin?: boolean };
       planId: PlanId | null;
       workspaces: Array<{ role: string }>;
     }>("/api/auth/me")
       .then((res) => {
         if (!active) return;
+        if (res.user.isPlatformAdmin || res.user.systemRole === "SUPER_ADMIN") {
+          router.replace("/admin");
+          return;
+        }
+        if (res.user.systemRole === "LEARNER") {
+          router.replace("/learn");
+          return;
+        }
         setUserId(res.user.id);
         setEmail((prev) => prev || res.user.email);
         const ownedCount = res.workspaces.filter((w) => w.role === "OWNER").length;
