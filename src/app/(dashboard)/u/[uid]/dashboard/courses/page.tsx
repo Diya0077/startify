@@ -1,28 +1,57 @@
 "use client";
 
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import {
   AlertTriangle,
   Archive,
   BookOpen,
   CheckCircle2,
+  Crown,
   DollarSign,
   Edit3,
   ExternalLink,
+  FileText,
   FolderPlus,
   Globe,
   GraduationCap,
   Loader2,
   Plus,
   RefreshCw,
+  Settings2,
   Trash2,
   UserPlus,
   Users,
-  Video,
+  Youtube,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
+import {
+  SortableLessonRow,
+  SortableSectionCard,
+  type CurriculumLessonItem,
+  type CurriculumResourceItem,
+  type CurriculumSectionItem,
+} from "@/components/lms/sortable-curriculum-items";
+import { YouTubePlaylistWizard } from "@/components/lms/youtube-playlist-wizard";
+import { VideoIntegrationsPanel } from "@/components/lms/video-integrations-panel";
+import type { VideoProvider } from "@/server/models/lms.model";
 import {
   buildDefaultLayoutTree,
   nextTreeNodeId,
@@ -55,7 +84,7 @@ interface BusinessCourse {
   description: string;
   thumbnailUrl?: string;
   previewVideoUrl?: string;
-  previewVideoProvider?: "YOUTUBE" | "VIMEO" | "MP4" | "NONE";
+  previewVideoProvider?: VideoProvider;
   instructorName: string;
   instructorBio?: string;
   priceMinor: number;
@@ -69,30 +98,15 @@ interface BusinessCourse {
   totalDurationMinutes: number;
 }
 
-interface LessonResourceInput {
-  id: string;
-  title: string;
-  url: string;
-  type: "PDF" | "LINK" | "ASSIGNMENT";
-}
+type LessonResourceInput = CurriculumResourceItem;
+type CourseLessonItem = CurriculumLessonItem;
+type CourseSectionItem = CurriculumSectionItem;
 
-interface CourseLessonItem {
-  id: string;
-  sectionId: string;
-  title: string;
-  description?: string;
-  durationMinutes: number;
-  isFreePreview: boolean;
-  videoUrl?: string;
-  videoProvider: "YOUTUBE" | "VIMEO" | "MP4" | "NONE";
-  resources: LessonResourceInput[];
-}
-
-interface CourseSectionItem {
-  id: string;
-  title: string;
-  order: number;
-  lessons: CourseLessonItem[];
+function normalizeResourceUrlInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
 }
 
 interface AnalyticsPayload {
@@ -128,13 +142,38 @@ interface AnalyticsPayload {
 }
 
 export default function BusinessCoursesPage() {
+  const params = useParams<{ uid?: string }>();
+  const uid = params?.uid ?? "";
+
   const [courses, setCourses] = useState<BusinessCourse[]>([]);
+  const [courseLimit, setCourseLimit] = useState<{
+    planId: string;
+    used: number;
+    max: number | null;
+  } | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
+  const [courseEditorTab, setCourseEditorTab] = useState<"curriculum" | "details">("curriculum");
   const [curriculumSections, setCurriculumSections] = useState<CourseSectionItem[]>([]);
   const [loadingCurriculum, setLoadingCurriculum] = useState(false);
+
+  // Full Course Details Editor state
+  const [savingCourseDetails, setSavingCourseDetails] = useState(false);
+  const [eTitle, setETitle] = useState("");
+  const [eSubtitle, setESubtitle] = useState("");
+  const [eDescription, setEDescription] = useState("");
+  const [eInstructor, setEInstructor] = useState("");
+  const [eInstructorBio, setEInstructorBio] = useState("");
+  const [eThumbnail, setEThumbnail] = useState("");
+  const [ePreviewVideo, setEPreviewVideo] = useState("");
+  const [ePriceInr, setEPriceInr] = useState("0");
+  const [eDiscountInr, setEDiscountInr] = useState("");
+  const [eDuration, setEDuration] = useState("Self-paced");
+  const [eLevel, setELevel] = useState<"Beginner" | "Intermediate" | "Advanced">("Beginner");
+  const [eCategory, setECategory] = useState("Technology");
+  const [eStatus, setEStatus] = useState<"DRAFT" | "PUBLISHED" | "ARCHIVED">("DRAFT");
 
   // Create Course state
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -143,6 +182,7 @@ export default function BusinessCoursesPage() {
   const [cSubtitle, setCSubtitle] = useState("");
   const [cDescription, setCDescription] = useState("");
   const [cInstructor, setCInstructor] = useState("");
+  const [cInstructorBio, setCInstructorBio] = useState("");
   const [cThumbnail, setCThumbnail] = useState("");
   const [cPreviewVideo, setCPreviewVideo] = useState("");
   const [cPriceInr, setCPriceInr] = useState("1999");
@@ -153,19 +193,28 @@ export default function BusinessCoursesPage() {
 
   // Curriculum section & lesson forms
   const [newSectionTitle, setNewSectionTitle] = useState("");
+  const [renamingSectionId, setRenamingSectionId] = useState<string | null>(null);
+  const [renameSectionDraft, setRenameSectionDraft] = useState("");
   const [lessonTargetSectionId, setLessonTargetSectionId] = useState<string | null>(null);
+  const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
   const [lTitle, setLTitle] = useState("");
   const [lDescription, setLDescription] = useState("");
   const [lDuration, setLDuration] = useState("15");
+  const [lVideoProvider, setLVideoProvider] = useState<VideoProvider>("YOUTUBE");
   const [lVideoUrl, setLVideoUrl] = useState("");
+  const [inspectingVideo, setInspectingVideo] = useState(false);
   const [lFreePreview, setLFreePreview] = useState(false);
+  const [showImportWizard, setShowImportWizard] = useState(false);
+  const [lResources, setLResources] = useState<LessonResourceInput[]>([]);
   const [lResTitle, setLResTitle] = useState("");
   const [lResUrl, setLResUrl] = useState("");
   const [lResType, setLResType] = useState<"PDF" | "LINK" | "ASSIGNMENT">("PDF");
   const [savingCurriculum, setSavingCurriculum] = useState(false);
 
-  const [editPreviewVideo, setEditPreviewVideo] = useState("");
-  const [savingPreviewVideo, setSavingPreviewVideo] = useState(false);
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
 
   // Manual Enrollment state
   const [manualCourseId, setManualCourseId] = useState("");
@@ -186,10 +235,14 @@ export default function BusinessCoursesPage() {
   const fetchAll = useCallback(async () => {
     try {
       const [coursesRes, analyticsRes] = await Promise.all([
-        apiFetch<{ courses: BusinessCourse[] }>("/api/lms/courses"),
+        apiFetch<{
+          courses: BusinessCourse[];
+          courseLimit?: { planId: string; used: number; max: number | null };
+        }>("/api/lms/courses"),
         apiFetch<AnalyticsPayload>("/api/lms/enrollments"),
       ]);
       setCourses(coursesRes.courses);
+      if (coursesRes.courseLimit) setCourseLimit(coursesRes.courseLimit);
       setAnalytics(analyticsRes);
       setManualCourseId((prev) => prev || coursesRes.courses[0]?.id || "");
     } catch (err) {
@@ -202,13 +255,17 @@ export default function BusinessCoursesPage() {
   useEffect(() => {
     let active = true;
     Promise.all([
-      apiFetch<{ courses: BusinessCourse[] }>("/api/lms/courses"),
+      apiFetch<{
+        courses: BusinessCourse[];
+        courseLimit?: { planId: string; used: number; max: number | null };
+      }>("/api/lms/courses"),
       apiFetch<AnalyticsPayload>("/api/lms/enrollments"),
       apiFetch<{ website?: { slug?: string } }>("/api/website").catch(() => null),
     ])
       .then(([coursesRes, analyticsRes, siteRes]) => {
         if (!active) return;
         setCourses(coursesRes.courses);
+        if (coursesRes.courseLimit) setCourseLimit(coursesRes.courseLimit);
         setAnalytics(analyticsRes);
         setManualCourseId((prev) => prev || coursesRes.courses[0]?.id || "");
         if (siteRes?.website?.slug) setSiteSlug(siteRes.website.slug);
@@ -225,8 +282,32 @@ export default function BusinessCoursesPage() {
     };
   }, []);
 
-  async function loadCurriculum(courseId: string) {
+  function populateCourseDetailsEditor(course: BusinessCourse) {
+    setETitle(course.title || "");
+    setESubtitle(course.subtitle || "");
+    setEDescription(course.description || "");
+    setEInstructor(course.instructorName || "");
+    setEInstructorBio(course.instructorBio || "");
+    setEThumbnail(course.thumbnailUrl || "");
+    setEPreviewVideo(course.previewVideoUrl || "");
+    setEPriceInr(String(Math.round((course.priceMinor || 0) / 100)));
+    setEDiscountInr(
+      typeof course.discountedPriceMinor === "number"
+        ? String(Math.round(course.discountedPriceMinor / 100))
+        : ""
+    );
+    setEDuration(course.durationText || "Self-paced");
+    setELevel(course.level || "Beginner");
+    setECategory(course.category || "General");
+    setEStatus(course.status || "DRAFT");
+  }
+
+  async function loadCurriculum(
+    courseId: string,
+    preferredTab: "curriculum" | "details" = "curriculum"
+  ) {
     setSelectedCourseId(courseId);
+    setCourseEditorTab(preferredTab);
     setLoadingCurriculum(true);
     try {
       const res = await apiFetch<{
@@ -234,7 +315,7 @@ export default function BusinessCoursesPage() {
         sections: CourseSectionItem[];
       }>(`/api/lms/courses/${courseId}`);
       setCurriculumSections(res.sections);
-      setEditPreviewVideo(res.course.previewVideoUrl || "");
+      populateCourseDetailsEditor(res.course);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to load curriculum");
     } finally {
@@ -259,6 +340,7 @@ export default function BusinessCoursesPage() {
           thumbnailUrl: cThumbnail || undefined,
           previewVideoUrl: cPreviewVideo || undefined,
           instructorName: cInstructor,
+          instructorBio: cInstructorBio || undefined,
           priceMinor,
           discountedPriceMinor,
           durationText: cDuration,
@@ -271,6 +353,7 @@ export default function BusinessCoursesPage() {
       setCTitle("");
       setCSubtitle("");
       setCDescription("");
+      setCInstructorBio("");
       setCPreviewVideo("");
       setShowCreateForm(false);
       await fetchAll();
@@ -362,32 +445,47 @@ export default function BusinessCoursesPage() {
     if (!selectedCourseId || !lessonTargetSectionId || !lTitle.trim()) return;
     setSavingCurriculum(true);
     try {
-      const resources: LessonResourceInput[] =
-        lResTitle.trim() && lResUrl.trim()
-          ? [{ id: `res-${Date.now()}`, title: lResTitle.trim(), url: lResUrl.trim(), type: lResType }]
-          : [];
+      const nextResources: LessonResourceInput[] = [...lResources];
+      if (lResUrl.trim()) {
+        const normalizedUrl = normalizeResourceUrlInput(lResUrl);
+        nextResources.push({
+          id: `res-${Date.now()}`,
+          title:
+            lResTitle.trim() ||
+            (normalizedUrl.includes("drive.google.com") || normalizedUrl.includes("docs.google.com")
+              ? "Google Drive Study Notes"
+              : "Lesson Resource"),
+          url: normalizedUrl,
+          type: lResType,
+        });
+      }
 
       await apiFetch(`/api/lms/courses/${selectedCourseId}`, {
         method: "POST",
         body: JSON.stringify({
           action: "upsert_lesson",
           sectionId: lessonTargetSectionId,
+          ...(editingLessonId ? { lessonId: editingLessonId } : {}),
           title: lTitle.trim(),
           description: lDescription.trim() || undefined,
           durationMinutes: Number(lDuration || 10),
           isFreePreview: lFreePreview,
+          videoProvider: lVideoProvider,
           videoUrl: lVideoUrl.trim() || undefined,
-          resources,
+          resources: nextResources,
         }),
       });
+      setEditingLessonId(null);
       setLTitle("");
       setLDescription("");
       setLVideoUrl("");
+      setLVideoProvider("YOUTUBE");
+      setLResources([]);
       setLResTitle("");
       setLResUrl("");
       setLFreePreview(false);
       setLessonTargetSectionId(null);
-      await loadCurriculum(selectedCourseId);
+      await loadCurriculum(selectedCourseId, "curriculum");
       await fetchAll();
       toast.success("Lesson saved");
     } catch (err) {
@@ -397,7 +495,205 @@ export default function BusinessCoursesPage() {
     }
   }
 
-  function handleDeleteLesson(lessonId: string, title?: string) {
+  function handleAppendDraftResource() {
+    if (!lResUrl.trim()) {
+      toast.error("Paste a Google Drive shareable link or resource URL first");
+      return;
+    }
+    const normalizedUrl = normalizeResourceUrlInput(lResUrl);
+    const defaultTitle =
+      normalizedUrl.includes("drive.google.com") || normalizedUrl.includes("docs.google.com")
+        ? "Google Drive Study Notes"
+        : "Lesson Resource";
+    setLResources((prev) => [
+      ...prev,
+      {
+        id: `res-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: lResTitle.trim() || defaultTitle,
+        url: normalizedUrl,
+        type: lResType,
+      },
+    ]);
+    setLResTitle("");
+    setLResUrl("");
+  }
+
+  async function handleSaveSectionRename(sectionId: string) {
+    if (!selectedCourseId || !renameSectionDraft.trim()) return;
+    try {
+      await apiFetch(`/api/lms/courses/${selectedCourseId}`, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "upsert_section",
+          sectionId,
+          title: renameSectionDraft.trim(),
+        }),
+      });
+      setRenamingSectionId(null);
+      setRenameSectionDraft("");
+      await loadCurriculum(selectedCourseId, "curriculum");
+      toast.success("Module renamed");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to rename module");
+    }
+  }
+
+  async function handleSectionDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    if (!selectedCourseId || !over || active.id === over.id) return;
+    const oldIndex = curriculumSections.findIndex((s) => s.id === active.id);
+    const newIndex = curriculumSections.findIndex((s) => s.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+
+    const prevSections = curriculumSections;
+    const reordered = arrayMove(curriculumSections, oldIndex, newIndex).map((s, idx) => ({
+      ...s,
+      order: idx,
+    }));
+    setCurriculumSections(reordered);
+
+    try {
+      await apiFetch(`/api/lms/courses/${selectedCourseId}`, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "reorder_sections",
+          sectionIds: reordered.map((s) => s.id),
+        }),
+      });
+      toast.success("Module order updated");
+    } catch (err) {
+      setCurriculumSections(prevSections);
+      toast.error(err instanceof Error ? err.message : "Could not reorder modules");
+    }
+  }
+
+  async function handleLessonDragEnd(sectionId: string, event: DragEndEvent) {
+    const { active, over } = event;
+    if (!selectedCourseId || !over || active.id === over.id) return;
+    const section = curriculumSections.find((s) => s.id === sectionId);
+    if (!section) return;
+
+    const oldIndex = section.lessons.findIndex((l) => l.id === active.id);
+    const newIndex = section.lessons.findIndex((l) => l.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+
+    const prevSections = curriculumSections;
+    const nextLessons = arrayMove(section.lessons, oldIndex, newIndex);
+    const nextSections = curriculumSections.map((s) =>
+      s.id === sectionId ? { ...s, lessons: nextLessons } : s
+    );
+    setCurriculumSections(nextSections);
+
+    try {
+      await apiFetch(`/api/lms/courses/${selectedCourseId}`, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "reorder_lessons",
+          sections: [{ sectionId, lessonIds: nextLessons.map((l) => l.id) }],
+        }),
+      });
+      toast.success("Lesson order updated");
+    } catch (err) {
+      setCurriculumSections(prevSections);
+      toast.error(err instanceof Error ? err.message : "Could not reorder lessons");
+    }
+  }
+
+  async function handleInspectLessonVideo() {
+    if (!lVideoUrl.trim()) return;
+    setInspectingVideo(true);
+    try {
+      const res = await apiFetch<{
+        inspection: {
+          provider: VideoProvider;
+          normalizedUrl: string;
+          metadata: {
+            title?: string;
+            description?: string;
+            durationMinutes?: number;
+            availabilityStatus: string;
+            error?: string;
+          };
+        };
+      }>("/api/lms/video/inspect", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: lVideoProvider !== "NONE" ? lVideoProvider : undefined,
+          url: lVideoUrl.trim(),
+        }),
+      });
+      const ins = res.inspection;
+      setLVideoProvider(ins.provider);
+      setLVideoUrl(ins.normalizedUrl);
+      if (!lTitle.trim() && ins.metadata.title) setLTitle(ins.metadata.title);
+      if (!lDescription.trim() && ins.metadata.description) {
+        setLDescription(ins.metadata.description.slice(0, 1000));
+      }
+      if (ins.metadata.durationMinutes) setLDuration(String(ins.metadata.durationMinutes));
+      if (ins.metadata.error) {
+        toast.error(ins.metadata.error);
+      } else {
+        toast.success(`Verified ${ins.provider} (${ins.metadata.availabilityStatus})`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Video URL validation failed");
+    } finally {
+      setInspectingVideo(false);
+    }
+  }
+
+  function startEditLesson(secId: string, lesson: CourseLessonItem) {
+    setLessonTargetSectionId(secId);
+    setEditingLessonId(lesson.id);
+    setLTitle(lesson.title);
+    setLDescription(lesson.description || "");
+    setLDuration(String(lesson.durationMinutes || 10));
+    setLVideoProvider(lesson.videoProvider || "YOUTUBE");
+    setLVideoUrl(lesson.videoUrl || "");
+    setLFreePreview(Boolean(lesson.isFreePreview));
+    setLResources(Array.isArray(lesson.resources) ? [...lesson.resources] : []);
+    setLResTitle("");
+    setLResUrl("");
+  }
+
+  async function handleSaveCourseDetails(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedCourseId) return;
+    setSavingCourseDetails(true);
+    try {
+      const priceMinor = Math.max(0, Math.round(Number(ePriceInr || 0) * 100));
+      const discountedPriceMinor =
+        eDiscountInr.trim() !== "" ? Math.max(0, Math.round(Number(eDiscountInr) * 100)) : null;
+
+      await apiFetch(`/api/lms/courses/${selectedCourseId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: eTitle.trim(),
+          subtitle: eSubtitle.trim(),
+          description: eDescription.trim(),
+          instructorName: eInstructor.trim(),
+          instructorBio: eInstructorBio.trim(),
+          thumbnailUrl: eThumbnail.trim(),
+          previewVideoUrl: ePreviewVideo.trim(),
+          priceMinor,
+          discountedPriceMinor,
+          durationText: eDuration.trim() || "Self-paced",
+          level: eLevel,
+          category: eCategory.trim() || "General",
+          status: eStatus,
+        }),
+      });
+      toast.success("Course details & metadata saved!");
+      await fetchAll();
+      await loadCurriculum(selectedCourseId, "details");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update course details");
+    } finally {
+      setSavingCourseDetails(false);
+    }
+  }
+
+  async function handleDeleteLesson(lessonId: string, title?: string) {
     if (!selectedCourseId) return;
     setConfirmState({
       title: "Delete Lesson?",
@@ -419,23 +715,8 @@ export default function BusinessCoursesPage() {
     });
   }
 
-  async function handleSaveCoursePreviewVideo(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedCourseId) return;
-    setSavingPreviewVideo(true);
-    try {
-      await apiFetch(`/api/lms/courses/${selectedCourseId}`, {
-        method: "PATCH",
-        body: JSON.stringify({ previewVideoUrl: editPreviewVideo.trim() }),
-      });
-      toast.success("Course preview video updated!");
-      await fetchAll();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to save preview video");
-    } finally {
-      setSavingPreviewVideo(false);
-    }
-  }
+  const isCourseLimitReached =
+    courseLimit !== null && courseLimit.max !== null && courseLimit.used >= courseLimit.max;
 
   async function handleManualEnroll(e: React.FormEvent) {
     e.preventDefault();
@@ -577,11 +858,94 @@ export default function BusinessCoursesPage() {
           </p>
         </div>
 
-        <Button onClick={() => setShowCreateForm((v) => !v)} className="rounded-xl">
-          <Plus className="mr-1.5 h-4 w-4" />
-          {showCreateForm ? "Close Form" : "New Course"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {courseLimit && (
+            <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-3 py-1.5 text-xs">
+              <span className="font-semibold">
+                {courseLimit.used} / {courseLimit.max === null ? "∞" : courseLimit.max} Courses
+              </span>
+              <Badge variant="outline" className="text-[10px]">
+                {courseLimit.planId}
+              </Badge>
+              {isCourseLimitReached && uid && (
+                <Link
+                  href={`/u/${uid}/dashboard/settings?tab=billing`}
+                  className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                >
+                  <Crown className="h-3 w-3" /> Upgrade
+                </Link>
+              )}
+            </div>
+          )}
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (isCourseLimitReached) {
+                toast.error(
+                  `Your ${courseLimit?.planId} plan limit (${courseLimit?.max} courses) is reached. Upgrade to Starter (50 courses) or Growth (Unlimited).`
+                );
+                return;
+              }
+              setShowImportWizard((v) => !v);
+              setShowCreateForm(false);
+            }}
+            className="rounded-xl"
+          >
+            <Youtube className="mr-1.5 h-4 w-4 text-rose-500" />
+            Import Course → YouTube Playlist
+          </Button>
+          <Button
+            onClick={() => {
+              if (isCourseLimitReached) {
+                toast.error(
+                  `Your ${courseLimit?.planId} plan allows up to ${courseLimit?.max} courses. Upgrade to Starter (50) or Growth (Unlimited).`
+                );
+                return;
+              }
+              setShowCreateForm((v) => !v);
+              setShowImportWizard(false);
+            }}
+            className="rounded-xl"
+          >
+            <Plus className="mr-1.5 h-4 w-4" />
+            {showCreateForm ? "Close Form" : "New Course"}
+          </Button>
+        </div>
       </div>
+
+      {isCourseLimitReached && (
+        <Card className="rounded-2xl border-amber-500/30 bg-amber-500/10">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs">
+            <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+              <Crown className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                You&apos;ve reached the <strong>{courseLimit?.max}-course</strong> limit on the{" "}
+                <strong>{courseLimit?.planId}</strong> plan. Upgrade to <strong>Starter</strong> for
+                50 courses or <strong>Growth</strong> for unlimited courses.
+              </span>
+            </div>
+            {uid && (
+              <Link
+                href={`/u/${uid}/dashboard/settings?tab=billing`}
+                className={buttonVariants({ size: "sm" }) + " rounded-xl"}
+              >
+                Upgrade Plan
+              </Link>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {showImportWizard && (
+        <YouTubePlaylistWizard
+          onClose={() => setShowImportWizard(false)}
+          onImported={async (courseId) => {
+            setShowImportWizard(false);
+            await fetchAll();
+            await loadCurriculum(courseId);
+          }}
+        />
+      )}
 
       {siteSlug && (
         <Card className="rounded-2xl border-blue-500/20 bg-blue-500/5">
@@ -669,6 +1033,14 @@ export default function BusinessCoursesPage() {
                 />
               </div>
               <div className="space-y-1.5 sm:col-span-2">
+                <Label>Instructor Bio (optional)</Label>
+                <Input
+                  placeholder="Experience, credentials, or teaching background shown on course page"
+                  value={cInstructorBio}
+                  onChange={(e) => setCInstructorBio(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
                 <Label>Course Description *</Label>
                 <Textarea
                   required
@@ -753,6 +1125,7 @@ export default function BusinessCoursesPage() {
           <TabsTrigger value="students">
             Students & Analytics ({analytics?.stats.totalEnrollments ?? 0})
           </TabsTrigger>
+          <TabsTrigger value="video-connections">External Video Connections</TabsTrigger>
         </TabsList>
 
         <TabsContent value="courses" className="grid gap-6 lg:grid-cols-12">
@@ -800,12 +1173,29 @@ export default function BusinessCoursesPage() {
                       <div className="flex flex-wrap gap-2">
                         <Button
                           size="sm"
-                          variant={selectedCourseId === course.id ? "default" : "outline"}
-                          onClick={() => loadCurriculum(course.id)}
+                          variant={
+                            selectedCourseId === course.id && courseEditorTab === "curriculum"
+                              ? "default"
+                              : "outline"
+                          }
+                          onClick={() => loadCurriculum(course.id, "curriculum")}
                           className="h-8 rounded-lg text-xs"
                         >
                           <Edit3 className="mr-1 h-3.5 w-3.5" />
                           Curriculum
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={
+                            selectedCourseId === course.id && courseEditorTab === "details"
+                              ? "default"
+                              : "outline"
+                          }
+                          onClick={() => loadCurriculum(course.id, "details")}
+                          className="h-8 rounded-lg text-xs"
+                        >
+                          <Settings2 className="mr-1 h-3.5 w-3.5" />
+                          Edit Details
                         </Button>
                         {course.status !== "PUBLISHED" ? (
                           <Button
@@ -846,193 +1236,495 @@ export default function BusinessCoursesPage() {
           <div className="lg:col-span-7">
             {!selectedCourse ? (
               <Card className="flex h-72 items-center justify-center rounded-2xl border-dashed text-center text-sm text-muted-foreground">
-                Select a course on the left and click &ldquo;Curriculum&rdquo; to add sections, video lessons, and resources.
+                Select a course on the left and click &ldquo;Curriculum&rdquo; or &ldquo;Edit Details&rdquo; to manage modules, lessons, and course metadata.
               </Card>
             ) : (
               <Card className="rounded-2xl">
-                <CardHeader>
-                  <CardTitle className="text-lg">{selectedCourse.title} — Curriculum</CardTitle>
-                  <CardDescription>
-                    Add sections, safe YouTube/Vimeo/MP4 video lessons, and PDF/assignment resources.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-5">
-                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <CardHeader className="pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <strong>Video Security Note:</strong> Unlisted YouTube URLs are{" "}
-                      <strong>not DRM-protected</strong> and can be shared outside Startify if copied. For
-                      strict DRM playback, integrate a private video host with signed URLs.
+                      <CardTitle className="text-lg">{selectedCourse.title}</CardTitle>
+                      <CardDescription>
+                        Manage course metadata, instructor details, drag-and-drop modules &amp; lessons, and Google Drive notes.
+                      </CardDescription>
+                    </div>
+                    <div className="flex items-center gap-1 rounded-xl border border-border bg-muted/40 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setCourseEditorTab("curriculum")}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          courseEditorTab === "curriculum"
+                            ? "bg-primary text-primary-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Curriculum &amp; Reorder
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCourseEditorTab("details")}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          courseEditorTab === "details"
+                            ? "bg-primary text-primary-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Course Details &amp; Instructor
+                      </button>
                     </div>
                   </div>
+                </CardHeader>
 
-                  <form onSubmit={handleSaveCoursePreviewVideo} className="flex flex-wrap items-end gap-2 rounded-xl border border-border/70 bg-muted/30 p-3">
-                    <div className="min-w-[220px] flex-1 space-y-1">
-                      <Label className="text-xs">Course Promo / Preview Video URL (shown on upper Udemy-style card)</Label>
-                      <Input
-                        placeholder="https://youtube.com/watch?v=... or Vimeo / MP4"
-                        value={editPreviewVideo}
-                        onChange={(e) => setEditPreviewVideo(e.target.value)}
-                      />
-                    </div>
-                    <Button type="submit" size="sm" variant="outline" disabled={savingPreviewVideo} className="rounded-xl">
-                      {savingPreviewVideo && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                      Save Preview Video
-                    </Button>
-                  </form>
-
-                  <form onSubmit={handleAddSection} className="flex gap-2">
-                    <Input
-                      placeholder="New section title (e.g. Module 1: Foundations)"
-                      value={newSectionTitle}
-                      onChange={(e) => setNewSectionTitle(e.target.value)}
-                    />
-                    <Button type="submit" disabled={savingCurriculum} className="rounded-xl">
-                      <FolderPlus className="mr-1.5 h-4 w-4" />
-                      Add Section
-                    </Button>
-                  </form>
-
-                  {loadingCurriculum ? (
-                    <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      Loading sections...
-                    </div>
+                <CardContent className="space-y-5">
+                  {courseEditorTab === "details" ? (
+                    <form onSubmit={handleSaveCourseDetails} className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Course Title *</Label>
+                        <Input
+                          required
+                          value={eTitle}
+                          onChange={(e) => setETitle(e.target.value)}
+                          placeholder="Full Stack Web Development"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Publication Status</Label>
+                        <Select
+                          value={eStatus}
+                          onValueChange={(v) => setEStatus(v as typeof eStatus)}
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="DRAFT">Draft (Hidden from catalog)</SelectItem>
+                            <SelectItem value="PUBLISHED">Published (Visible live)</SelectItem>
+                            <SelectItem value="ARCHIVED">Archived</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label className="text-xs">Subtitle</Label>
+                        <Input
+                          value={eSubtitle}
+                          onChange={(e) => setESubtitle(e.target.value)}
+                          placeholder="One-line summary below title"
+                        />
+                      </div>
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label className="text-xs">About This Course (Description) *</Label>
+                        <Textarea
+                          required
+                          rows={5}
+                          value={eDescription}
+                          onChange={(e) => setEDescription(e.target.value)}
+                          placeholder="Explain what learners will master, prerequisites, and outcomes..."
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Instructor Name *</Label>
+                        <Input
+                          required
+                          value={eInstructor}
+                          onChange={(e) => setEInstructor(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Duration Text</Label>
+                        <Input
+                          value={eDuration}
+                          onChange={(e) => setEDuration(e.target.value)}
+                          placeholder="e.g. 12 Hours / Self-paced"
+                        />
+                      </div>
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <Label className="text-xs">Instructor Bio</Label>
+                        <Textarea
+                          rows={2}
+                          value={eInstructorBio}
+                          onChange={(e) => setEInstructorBio(e.target.value)}
+                          placeholder="Instructor credentials and experience shown on course detail page"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Category</Label>
+                        <Input
+                          value={eCategory}
+                          onChange={(e) => setECategory(e.target.value)}
+                          placeholder="Technology, Coaching, Business..."
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Level</Label>
+                        <Select
+                          value={eLevel}
+                          onValueChange={(v) => setELevel(v as typeof eLevel)}
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="Beginner">Beginner</SelectItem>
+                            <SelectItem value="Intermediate">Intermediate</SelectItem>
+                            <SelectItem value="Advanced">Advanced</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Price (INR)</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          value={ePriceInr}
+                          onChange={(e) => setEPriceInr(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Discounted Price (INR, optional)</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          placeholder="Leave blank if no discount"
+                          value={eDiscountInr}
+                          onChange={(e) => setEDiscountInr(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Thumbnail Image URL</Label>
+                        <Input
+                          value={eThumbnail}
+                          onChange={(e) => setEThumbnail(e.target.value)}
+                          placeholder="https://..."
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs">Promo / Preview Video URL</Label>
+                        <Input
+                          value={ePreviewVideo}
+                          onChange={(e) => setEPreviewVideo(e.target.value)}
+                          placeholder="https://youtube.com/watch?v=... or Vimeo or MP4"
+                        />
+                      </div>
+                      <div className="flex justify-end sm:col-span-2">
+                        <Button type="submit" disabled={savingCourseDetails} className="rounded-xl">
+                          {savingCourseDetails && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                          Save Course Details
+                        </Button>
+                      </div>
+                    </form>
                   ) : (
-                    <div className="space-y-4">
-                      {curriculumSections.map((sec) => (
-                        <div key={sec.id} className="rounded-2xl border border-border p-4">
-                          <div className="mb-3 flex items-center justify-between">
-                            <h4 className="font-bold">{sec.title}</h4>
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setLessonTargetSectionId(sec.id)}
-                                className="h-7 rounded-lg text-xs"
-                              >
-                                <Plus className="mr-1 h-3 w-3" />
-                                Add Lesson
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => handleDeleteSection(sec.id, sec.title)}
-                                className="h-7 rounded-lg text-xs text-destructive"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
-                            </div>
-                          </div>
-
-                          <div className="space-y-2">
-                            {sec.lessons.map((lesson) => (
-                              <div
-                                key={lesson.id}
-                                className="flex items-center justify-between rounded-xl bg-muted/40 px-3 py-2 text-xs"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <Video className="h-3.5 w-3.5 text-primary" />
-                                  <span className="font-medium">{lesson.title}</span>
-                                  {lesson.isFreePreview && <Badge variant="secondary">Preview</Badge>}
-                                  <span className="text-muted-foreground">({lesson.durationMinutes}m)</span>
-                                </div>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => handleDeleteLesson(lesson.id, lesson.title)}
-                                  className="h-6 px-2 text-destructive"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
-                              </div>
-                            ))}
-                          </div>
-
-                          {lessonTargetSectionId === sec.id && (
-                            <form
-                              onSubmit={handleAddLesson}
-                              className="mt-4 space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-3.5"
-                            >
-                              <div className="text-xs font-bold text-primary">New Lesson in {sec.title}</div>
-                              <div className="grid gap-2 sm:grid-cols-3">
-                                <Input
-                                  required
-                                  placeholder="Lesson title"
-                                  value={lTitle}
-                                  onChange={(e) => setLTitle(e.target.value)}
-                                  className="sm:col-span-2"
-                                />
-                                <Input
-                                  type="number"
-                                  min={1}
-                                  placeholder="Duration (min)"
-                                  value={lDuration}
-                                  onChange={(e) => setLDuration(e.target.value)}
-                                />
-                              </div>
-                              <Input
-                                placeholder="Video URL (https://youtube.com/watch?v=... or Vimeo or MP4)"
-                                value={lVideoUrl}
-                                onChange={(e) => setLVideoUrl(e.target.value)}
-                              />
-                              <Textarea
-                                rows={2}
-                                placeholder="Lesson notes / description"
-                                value={lDescription}
-                                onChange={(e) => setLDescription(e.target.value)}
-                              />
-                              <div className="grid gap-2 sm:grid-cols-3">
-                                <Input
-                                  placeholder="Optional resource title"
-                                  value={lResTitle}
-                                  onChange={(e) => setLResTitle(e.target.value)}
-                                />
-                                <Input
-                                  placeholder="Optional PDF/Link URL"
-                                  value={lResUrl}
-                                  onChange={(e) => setLResUrl(e.target.value)}
-                                />
-                                <Select
-                                  value={lResType}
-                                  onValueChange={(v) => setLResType(v as typeof lResType)}
-                                >
-                                  <SelectTrigger>
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="PDF">PDF</SelectItem>
-                                    <SelectItem value="LINK">Link</SelectItem>
-                                    <SelectItem value="ASSIGNMENT">Assignment</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <label className="flex items-center gap-2 text-xs">
-                                <input
-                                  type="checkbox"
-                                  checked={lFreePreview}
-                                  onChange={(e) => setLFreePreview(e.target.checked)}
-                                />
-                                Allow as Free Preview on public course page
-                              </label>
-                              <div className="flex gap-2">
-                                <Button type="submit" size="sm" disabled={savingCurriculum}>
-                                  Save Lesson
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setLessonTargetSectionId(null)}
-                                >
-                                  Cancel
-                                </Button>
-                              </div>
-                            </form>
-                          )}
+                    <>
+                      <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700/40 dark:bg-amber-950/30 dark:text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                        <div>
+                          <strong>Drag &amp; Drop Reordering + External Storage:</strong> Drag the
+                          grip handle (<code className="font-mono">⋮⋮</code>) on any module or lesson to
+                          reorder it immediately. Unlisted YouTube/Google Drive links remain hosted on
+                          your own account.
                         </div>
-                      ))}
-                    </div>
+                      </div>
+
+                      <form onSubmit={handleAddSection} className="flex gap-2">
+                        <Input
+                          placeholder="New module / section title (e.g. Module 1: Foundations)"
+                          value={newSectionTitle}
+                          onChange={(e) => setNewSectionTitle(e.target.value)}
+                        />
+                        <Button type="submit" disabled={savingCurriculum} className="rounded-xl">
+                          <FolderPlus className="mr-1.5 h-4 w-4" />
+                          Add Section
+                        </Button>
+                      </form>
+
+                      {loadingCurriculum ? (
+                        <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          Loading sections...
+                        </div>
+                      ) : (
+                        <DndContext
+                          sensors={dndSensors}
+                          collisionDetection={closestCenter}
+                          onDragEnd={handleSectionDragEnd}
+                        >
+                          <SortableContext
+                            items={curriculumSections.map((s) => s.id)}
+                            strategy={verticalListSortingStrategy}
+                          >
+                            <div className="space-y-4">
+                              {curriculumSections.map((sec) => (
+                                <SortableSectionCard
+                                  key={sec.id}
+                                  section={sec}
+                                  isEditingTitle={renamingSectionId === sec.id}
+                                  draftTitle={renameSectionDraft}
+                                  onDraftTitleChange={setRenameSectionDraft}
+                                  onStartRename={() => {
+                                    setRenamingSectionId(sec.id);
+                                    setRenameSectionDraft(sec.title);
+                                  }}
+                                  onSaveRename={() => handleSaveSectionRename(sec.id)}
+                                  onCancelRename={() => {
+                                    setRenamingSectionId(null);
+                                    setRenameSectionDraft("");
+                                  }}
+                                  onAddLesson={() => {
+                                    setEditingLessonId(null);
+                                    setLTitle("");
+                                    setLDescription("");
+                                    setLDuration("15");
+                                    setLVideoProvider("YOUTUBE");
+                                    setLVideoUrl("");
+                                    setLFreePreview(false);
+                                    setLResources([]);
+                                    setLResTitle("");
+                                    setLResUrl("");
+                                    setLessonTargetSectionId(sec.id);
+                                  }}
+                                  onDeleteSection={() => handleDeleteSection(sec.id, sec.title)}
+                                >
+                                  <DndContext
+                                    sensors={dndSensors}
+                                    collisionDetection={closestCenter}
+                                    onDragEnd={(event) => handleLessonDragEnd(sec.id, event)}
+                                  >
+                                    <SortableContext
+                                      items={sec.lessons.map((l) => l.id)}
+                                      strategy={verticalListSortingStrategy}
+                                    >
+                                      <div className="space-y-2">
+                                        {sec.lessons.length === 0 ? (
+                                          <p className="rounded-xl border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">
+                                            No lessons in this module yet. Click &ldquo;Add Lesson&rdquo; above.
+                                          </p>
+                                        ) : (
+                                          sec.lessons.map((lesson) => (
+                                            <SortableLessonRow
+                                              key={lesson.id}
+                                              lesson={lesson}
+                                              onEdit={() => startEditLesson(sec.id, lesson)}
+                                              onDelete={() =>
+                                                handleDeleteLesson(lesson.id, lesson.title)
+                                              }
+                                            />
+                                          ))
+                                        )}
+                                      </div>
+                                    </SortableContext>
+                                  </DndContext>
+
+                                  {lessonTargetSectionId === sec.id && (
+                                    <form
+                                      onSubmit={handleAddLesson}
+                                      className="mt-4 space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-3.5"
+                                    >
+                                      <div className="text-xs font-bold text-primary">
+                                        {editingLessonId
+                                          ? `Edit Lesson in ${sec.title}`
+                                          : `New Lesson in ${sec.title}`}
+                                      </div>
+                                      <div className="grid gap-2 sm:grid-cols-3">
+                                        <Input
+                                          required
+                                          placeholder="Lesson title"
+                                          value={lTitle}
+                                          onChange={(e) => setLTitle(e.target.value)}
+                                          className="sm:col-span-2"
+                                        />
+                                        <Input
+                                          type="number"
+                                          min={1}
+                                          placeholder="Duration (min)"
+                                          value={lDuration}
+                                          onChange={(e) => setLDuration(e.target.value)}
+                                        />
+                                      </div>
+                                      <div className="grid gap-2 sm:grid-cols-12">
+                                        <div className="sm:col-span-4">
+                                          <Select
+                                            value={lVideoProvider}
+                                            onValueChange={(v) =>
+                                              v && setLVideoProvider(v as VideoProvider)
+                                            }
+                                          >
+                                            <SelectTrigger>
+                                              <SelectValue placeholder="Video Source" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                              <SelectItem value="YOUTUBE">YouTube URL</SelectItem>
+                                              <SelectItem value="VIMEO">Vimeo</SelectItem>
+                                              <SelectItem value="GOOGLE_DRIVE">Google Drive</SelectItem>
+                                              <SelectItem value="DROPBOX">Dropbox</SelectItem>
+                                              <SelectItem value="IMAGEKIT">
+                                                ImageKit (Creator)
+                                              </SelectItem>
+                                              <SelectItem value="MP4">Direct Video (.mp4)</SelectItem>
+                                              <SelectItem value="NONE">
+                                                Text / Notes Only
+                                              </SelectItem>
+                                            </SelectContent>
+                                          </Select>
+                                        </div>
+                                        <div className="sm:col-span-6">
+                                          <Input
+                                            placeholder="Paste provider video or Google Drive link..."
+                                            value={lVideoUrl}
+                                            onChange={(e) => setLVideoUrl(e.target.value)}
+                                          />
+                                        </div>
+                                        <div className="sm:col-span-2">
+                                          <Button
+                                            type="button"
+                                            variant="outline"
+                                            disabled={inspectingVideo || !lVideoUrl.trim()}
+                                            onClick={handleInspectLessonVideo}
+                                            className="w-full"
+                                          >
+                                            {inspectingVideo ? (
+                                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                            ) : (
+                                              "Inspect"
+                                            )}
+                                          </Button>
+                                        </div>
+                                      </div>
+                                      <Textarea
+                                        rows={2}
+                                        placeholder="Lesson description / overview"
+                                        value={lDescription}
+                                        onChange={(e) => setLDescription(e.target.value)}
+                                      />
+
+                                      <div className="space-y-2 rounded-xl border border-border/70 bg-background/80 p-3">
+                                        <div className="flex items-center justify-between">
+                                          <span className="flex items-center gap-1.5 text-xs font-semibold">
+                                            <FileText className="h-3.5 w-3.5 text-primary" />
+                                            Lesson Notes, Google Drive Shareable Links &amp; Files
+                                          </span>
+                                          <span className="text-[11px] text-muted-foreground">
+                                            {lResources.length} attached
+                                          </span>
+                                        </div>
+
+                                        {lResources.length > 0 && (
+                                          <div className="space-y-1.5">
+                                            {lResources.map((r) => (
+                                              <div
+                                                key={r.id}
+                                                className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs"
+                                              >
+                                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                                  <Badge variant="outline" className="text-[10px]">
+                                                    {r.type}
+                                                  </Badge>
+                                                  <span className="truncate font-medium">
+                                                    {r.title}
+                                                  </span>
+                                                  <span className="truncate text-[11px] text-muted-foreground">
+                                                    {r.url}
+                                                  </span>
+                                                </div>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setLResources((prev) =>
+                                                      prev.filter((item) => item.id !== r.id)
+                                                    )
+                                                  }
+                                                  className="rounded p-1 text-destructive hover:bg-destructive/10"
+                                                  aria-label={`Remove ${r.title}`}
+                                                >
+                                                  <Trash2 className="h-3 w-3" />
+                                                </button>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        <div className="grid gap-2 sm:grid-cols-12">
+                                          <div className="sm:col-span-4">
+                                            <Input
+                                              placeholder="Notes title (e.g. Week 1 PDF)"
+                                              value={lResTitle}
+                                              onChange={(e) => setLResTitle(e.target.value)}
+                                            />
+                                          </div>
+                                          <div className="sm:col-span-5">
+                                            <Input
+                                              placeholder="Paste Google Drive shareable link or URL..."
+                                              value={lResUrl}
+                                              onChange={(e) => setLResUrl(e.target.value)}
+                                            />
+                                          </div>
+                                          <div className="sm:col-span-2">
+                                            <Select
+                                              value={lResType}
+                                              onValueChange={(v) =>
+                                                setLResType(v as typeof lResType)
+                                              }
+                                            >
+                                              <SelectTrigger>
+                                                <SelectValue />
+                                              </SelectTrigger>
+                                              <SelectContent>
+                                                <SelectItem value="PDF">PDF / Notes</SelectItem>
+                                                <SelectItem value="LINK">Drive / Link</SelectItem>
+                                                <SelectItem value="ASSIGNMENT">Assignment</SelectItem>
+                                              </SelectContent>
+                                            </Select>
+                                          </div>
+                                          <div className="sm:col-span-1">
+                                            <Button
+                                              type="button"
+                                              variant="outline"
+                                              onClick={handleAppendDraftResource}
+                                              title="Add note/resource"
+                                              className="w-full px-0"
+                                            >
+                                              <Plus className="h-3.5 w-3.5" />
+                                            </Button>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <label className="flex items-center gap-2 text-xs">
+                                        <input
+                                          type="checkbox"
+                                          checked={lFreePreview}
+                                          onChange={(e) => setLFreePreview(e.target.checked)}
+                                        />
+                                        Allow as Free Preview on public course page
+                                      </label>
+                                      <div className="flex gap-2">
+                                        <Button
+                                          type="submit"
+                                          size="sm"
+                                          disabled={savingCurriculum}
+                                        >
+                                          Save Lesson
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => {
+                                            setLessonTargetSectionId(null);
+                                            setEditingLessonId(null);
+                                            setLResources([]);
+                                          }}
+                                        >
+                                          Cancel
+                                        </Button>
+                                      </div>
+                                    </form>
+                                  )}
+                                </SortableSectionCard>
+                              ))}
+                            </div>
+                          </SortableContext>
+                        </DndContext>
+                      )}
+                    </>
                   )}
                 </CardContent>
               </Card>
@@ -1214,6 +1906,10 @@ export default function BusinessCoursesPage() {
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="video-connections">
+          <VideoIntegrationsPanel />
         </TabsContent>
       </Tabs>
 

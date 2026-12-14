@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Types } from "mongoose";
 import { sanitizeLinkHref, sanitizeRichTextHtml } from "@/lib/rich-text";
 import { resolveStorefrontHref } from "@/lib/constants/elementor-tree";
+import { PLANS } from "@/lib/constants/plans";
 import { migrateAndValidateLayoutTree } from "@/lib/validators/page-schema";
 import { getWebsiteForViewerBySlug } from "@/server/services/website.service";
 import { INDUSTRIES, INDUSTRY_IDS } from "@/lib/constants/industries";
@@ -9,26 +10,33 @@ import { WEBSITE_TEMPLATES } from "@/lib/constants/website-templates";
 import { registerUser, verifyEmailByOtp } from "@/server/services/auth.service";
 import { createBusinessWorkspace } from "@/server/services/workspace.service";
 import { getUserWorkspaces } from "@/server/auth/tenant";
-import { Course, CoursePurchase, LearnerProfile, PlatformCategory, Service, Website } from "@/server/models";
+import { Course, CoursePurchase, LearnerProfile, PlatformCategory, Service, Subscription, Website } from "@/server/models";
+import { GoogleDriveVideoAdapter } from "@/server/integrations/video-providers/google-drive.adapter";
 import { renderEmailTemplate } from "@/server/integrations/mailer";
 import { OtpVerificationEmail } from "@/server/emails/OtpVerificationEmail";
 import { PurchaseInvoiceEmail } from "@/server/emails/PurchaseInvoiceEmail";
 import { SalesContactEmail } from "@/server/emails/SalesContactEmail";
-import { createLead } from "@/server/services/crm.service";
+import { createLead, getCustomerDetail, listCustomers } from "@/server/services/crm.service";
+import { listInvoices } from "@/server/services/billing.service";
 import { POST as submitPublicSiteContact } from "@/app/api/public/site/[slug]/contact/route";
 import { hmacSha256Hex } from "@/server/security/crypto";
 import { processRazorpayWebhook } from "@/server/services/subscription.service";
 import {
+  assertLearnerHasTechnologyCourse,
   computeCourseRevenueSplit,
   createBusinessCourse,
   enrollFreeCourse,
+  getBusinessCourseWithCurriculum,
   getBusinessLmsAnalyticsAndEnrollments,
   getLearnerDashboardData,
   getProtectedCoursePlayerData,
   getPublicCourseDetailBySlug,
   getPublicCoursesBySiteSlug,
+  reorderCourseLessons,
+  reorderCourseSections,
   seedSampleCoursesForBusiness,
   toggleLessonCompletion,
+  updateBusinessCourse,
   updateEnrollmentStatus,
   upsertCourseLesson,
   upsertCourseSection,
@@ -251,7 +259,35 @@ describe("Rich Text Editor, Standardized Templates & Multi-Tenant LMS", () => {
     // Global Learner Dashboard shows BOTH Business A and Business B enrollments + certificate
     const dash = await getLearnerDashboardData(learner.user.id);
     expect(dash.enrollments).toHaveLength(2);
+    expect(dash.hasTechnologyCourse).toBe(false);
     expect(dash.enrollments.find((e) => e.courseId === courseA.id)?.certificateCode).toBeTruthy();
+
+    // Paid course enrollment automatically generates a matching Invoice for BOTH Student Portal and Business Owner
+    const paidPurchase = dash.purchases.find((p) => p.amountMinor === 299900);
+    expect(paidPurchase?.invoice).toBeTruthy();
+    expect(paidPurchase?.invoice?.status).toBe("PAID");
+    expect(paidPurchase?.invoice?.totalMinor).toBe(299900);
+    expect(paidPurchase?.invoice?.items[0]?.name).toBe("UI Systems Masterclass");
+
+    const bizBInvoices = await listInvoices({ businessId: bizB.businessId });
+    expect(bizBInvoices.items.some((inv) => inv.invoiceNumber === paidPurchase?.invoice?.invoiceNumber)).toBe(
+      true
+    );
+
+    const customersB = await listCustomers({ businessId: bizB.businessId });
+    const studentCustB = customersB.items.find((c) => c.email === learner.user.email);
+    expect(studentCustB?.invoices?.some((inv) => inv.invoiceNumber === paidPurchase?.invoice?.invoiceNumber)).toBe(
+      true
+    );
+    const detailB = await getCustomerDetail(bizB.businessId, studentCustB!.id);
+    expect(detailB.invoices.some((inv) => inv.invoiceNumber === paidPurchase?.invoice?.invoiceNumber)).toBe(
+      true
+    );
+
+    // Non-Technology learners are blocked from the Code Compiler endpoint/service
+    await expect(assertLearnerHasTechnologyCourse(learner.user.id)).rejects.toMatchObject({
+      code: "COMPILER_REQUIRES_TECH_COURSE",
+    });
 
     // Multi-tenant isolation: Business A analytics never sees Business B's enrollment or revenue
     const analyticsA = await getBusinessLmsAnalyticsAndEnrollments(bizA.businessId);
@@ -302,6 +338,20 @@ describe("Rich Text Editor, Standardized Templates & Multi-Tenant LMS", () => {
       },
     });
     expect(validatedCoursesTree.nodes["w-courses"].kind).toBe("widget");
+
+    // Enrolling in a Technology category course unlocks the Code Compiler
+    const courseTech = await createBusinessCourse(bizA.businessId, ownerA.user.id, {
+      title: "Python Algorithms Lab",
+      description: "Data structures and live Python practice.",
+      instructorName: "Prof. Arjun",
+      category: "Technology",
+      priceMinor: 0,
+      status: "PUBLISHED",
+    });
+    await enrollFreeCourse(learner.user.id, courseTech.id);
+    await expect(assertLearnerHasTechnologyCourse(learner.user.id)).resolves.toBeUndefined();
+    const dashAfterTech = await getLearnerDashboardData(learner.user.id);
+    expect(dashAfterTech.hasTechnologyCourse).toBe(true);
 
     // Refund webhook revokes Course B access cleanly and is idempotent
     const refundPayload = JSON.stringify({
@@ -466,5 +516,137 @@ describe("Rich Text Editor, Standardized Templates & Multi-Tenant LMS", () => {
     expect(res16.status).toBe(201);
     expect(json16.data.totalLeads).toBe(16);
     expect(json16.data.emailNotified).toBe(true);
+  });
+
+  it("enforces Free (3), Starter (50), and Growth (unlimited) course limits plus DnD reordering & Google Drive notes", async () => {
+    expect(PLANS.FREE.entitlements.maxCourses).toBe(3);
+    expect(PLANS.STARTER.entitlements.maxCourses).toBe(50);
+    expect(PLANS.GROWTH.entitlements.maxCourses).toBeNull();
+
+    const creator = await registerUser({
+      name: "Course Plan Creator",
+      email: "plan-creator@academy.in",
+      password: "Password123",
+    });
+    const biz = await createBusinessWorkspace({
+      userId: creator.user.id,
+      name: "Plan Limit Academy",
+      industry: "COACHING",
+    });
+
+    // FREE plan allows up to 3 courses
+    const c1 = await createBusinessCourse(biz.businessId, creator.user.id, {
+      title: "Course One",
+      description: "First course under the free plan cap.",
+      instructorName: "Instructor One",
+      priceMinor: 0,
+      status: "PUBLISHED",
+    });
+    await createBusinessCourse(biz.businessId, creator.user.id, {
+      title: "Course Two",
+      description: "Second course under the free plan cap.",
+      instructorName: "Instructor Two",
+      priceMinor: 0,
+      status: "PUBLISHED",
+    });
+    await createBusinessCourse(biz.businessId, creator.user.id, {
+      title: "Course Three",
+      description: "Third course under the free plan cap.",
+      instructorName: "Instructor Three",
+      priceMinor: 0,
+      status: "PUBLISHED",
+    });
+
+    await expect(
+      createBusinessCourse(biz.businessId, creator.user.id, {
+        title: "Course Four Blocked",
+        description: "Should fail on FREE plan after 3 courses.",
+        instructorName: "Instructor Four",
+        priceMinor: 0,
+      })
+    ).rejects.toMatchObject({ code: "PLAN_LIMIT_REACHED" });
+
+    // Upgrade to STARTER (50 courses): 4th course succeeds
+    await Subscription.findOneAndUpdate(
+      { businessId: new Types.ObjectId(biz.businessId) },
+      { $set: { planId: "STARTER", status: "ACTIVE" } },
+      { upsert: true }
+    );
+    const c4 = await createBusinessCourse(biz.businessId, creator.user.id, {
+      title: "Course Four Starter",
+      description: "Succeeds once upgraded to Starter plan.",
+      instructorName: "Instructor Four",
+      priceMinor: 49900,
+    });
+    expect(c4.title).toBe("Course Four Starter");
+
+    // Full course metadata editing updates description and instructorBio
+    const updated = await updateBusinessCourse(biz.businessId, creator.user.id, c1.id, {
+      description: "Updated comprehensive course description for About section.",
+      instructorBio: "10+ years building production cloud systems.",
+    });
+    expect(updated.description).toContain("Updated comprehensive course description");
+    expect(updated.instructorBio).toContain("10+ years building");
+
+    // Drag-and-drop section and lesson reordering persists cleanly
+    const sec1 = await upsertCourseSection(biz.businessId, c1.id, { title: "Module A", order: 0 });
+    const sec2 = await upsertCourseSection(biz.businessId, c1.id, { title: "Module B", order: 1 });
+    const les1 = await upsertCourseLesson(biz.businessId, c1.id, sec1.id, {
+      title: "Lesson Alpha",
+      videoProvider: "YOUTUBE",
+      videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      resources: [
+        {
+          id: "drive-note-1",
+          title: "Week 1 Lecture Notes (Drive PDF)",
+          url: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/view?usp=sharing",
+          type: "PDF",
+        },
+        {
+          id: "docs-note-2",
+          title: "Cheat Sheet (Google Doc)",
+          url: "https://docs.google.com/document/d/1XyZ_987654321AbCdEfGhIjKlMnOpQrS/edit?usp=sharing",
+          type: "LINK",
+        },
+      ],
+    });
+    const les2 = await upsertCourseLesson(biz.businessId, c1.id, sec1.id, {
+      title: "Lesson Beta",
+      videoProvider: "NONE",
+    });
+
+    await reorderCourseSections(biz.businessId, c1.id, [sec2.id, sec1.id]);
+    await reorderCourseLessons(biz.businessId, c1.id, [
+      { sectionId: sec1.id, lessonIds: [les2.id, les1.id] },
+    ]);
+
+    const curriculum = await getBusinessCourseWithCurriculum(biz.businessId, c1.id);
+    expect(curriculum.sections.map((s) => s.id)).toEqual([sec2.id, sec1.id]);
+    const reorderedSec1 = curriculum.sections.find((s) => s.id === sec1.id)!;
+    expect(reorderedSec1.lessons.map((l) => l.id)).toEqual([les2.id, les1.id]);
+
+    // Enrolled learner receives the Google Drive notes/resources in player payload
+    const learner = await registerUser({
+      name: "Drive Notes Learner",
+      email: "drivenotes@student.in",
+      password: "Password123",
+      accountType: "LEARNER",
+    });
+    await enrollFreeCourse(learner.user.id, c1.id);
+    const player = await getProtectedCoursePlayerData(learner.user.id, c1.id);
+    const playerSec1 = player.sections.find((s) => s.id === sec1.id)!;
+    const playerLes1 = playerSec1.lessons.find((l) => l.id === les1.id)!;
+    expect(playerLes1.resources).toHaveLength(2);
+    expect(playerLes1.resources[0].url).toContain("drive.google.com/file/d/");
+
+    // Google Drive adapter supports Docs/Slides/Sheets shareable links cleanly
+    const driveAdapter = new GoogleDriveVideoAdapter();
+    const docEmbed = driveAdapter.generateEmbedConfig({
+      rawUrl: "https://docs.google.com/document/d/1XyZ_987654321AbCdEfGhIjKlMnOpQrS/edit?usp=sharing",
+    });
+    expect(docEmbed.mode).toBe("IFRAME");
+    expect(docEmbed.embedUrl).toBe(
+      "https://docs.google.com/document/d/1XyZ_987654321AbCdEfGhIjKlMnOpQrS/preview"
+    );
   });
 });

@@ -9,22 +9,28 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   GraduationCap,
   Loader2,
   Lock,
+  Moon,
   Play,
   ShieldCheck,
+  Sun,
   UserCheck,
   UserPlus,
   X,
 } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { formatMoney } from "@/lib/money";
+import { UnifiedVideoPlayer, type EmbedConfigPayload } from "@/components/lms/unified-video-player";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import type { VideoProvider } from "@/server/models/lms.model";
 
 interface PublicLesson {
   id: string;
@@ -32,7 +38,8 @@ interface PublicLesson {
   durationMinutes: number;
   isFreePreview: boolean;
   videoUrl?: string;
-  videoProvider: "YOUTUBE" | "VIMEO" | "MP4" | "NONE";
+  videoProvider: VideoProvider;
+  embedConfig?: EmbedConfigPayload;
   description?: string;
 }
 
@@ -59,7 +66,8 @@ interface PublicCourseDetailProps {
     description: string;
     thumbnailUrl?: string;
     previewVideoUrl?: string;
-    previewVideoProvider?: "YOUTUBE" | "VIMEO" | "MP4" | "NONE";
+    previewVideoProvider?: VideoProvider;
+    previewEmbedConfig?: EmbedConfigPayload;
     instructorName: string;
     instructorBio?: string;
     priceMinor: number;
@@ -90,27 +98,6 @@ function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
-function getSafePreviewUrl(provider: PublicLesson["videoProvider"], rawUrl?: string): string | null {
-  if (!rawUrl) return null;
-  try {
-    const parsed = new URL(rawUrl);
-    if (provider === "YOUTUBE") {
-      const id =
-        parsed.hostname === "youtu.be"
-          ? parsed.pathname.slice(1).split("/")[0]
-          : parsed.searchParams.get("v") || parsed.pathname.split("/").pop();
-      return id ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}` : null;
-    }
-    if (provider === "VIMEO") {
-      const id = parsed.pathname.split("/").filter(Boolean).pop();
-      return id ? `https://player.vimeo.com/video/${encodeURIComponent(id)}` : null;
-    }
-    return rawUrl;
-  } catch {
-    return null;
-  }
-}
-
 export function PublicCourseDetailClient({
   siteSlug,
   businessName,
@@ -127,8 +114,10 @@ export function PublicCourseDetailClient({
   const [enrolling, setEnrolling] = useState(false);
   const [previewLesson, setPreviewLesson] = useState<PublicLesson | null>(null);
   const [playingHeaderPreview, setPlayingHeaderPreview] = useState(false);
+  const [modeOverride, setModeOverride] = useState<"light" | "dark" | null>(null);
+  const [aboutExpanded, setAboutExpanded] = useState(false);
 
-  const isDark = themeMode === "dark";
+  const isDark = (modeOverride ?? themeMode) === "dark";
   const effectiveMinor =
     typeof course.discountedPriceMinor === "number" ? course.discountedPriceMinor : course.priceMinor;
   const hasDiscount =
@@ -139,13 +128,15 @@ export function PublicCourseDetailClient({
     .flatMap((s) => s.lessons)
     .find((l) => l.isFreePreview && l.videoUrl && l.videoProvider !== "NONE");
 
-  const cardPreviewProvider: PublicLesson["videoProvider"] =
+  const cardPreviewProvider: VideoProvider =
     course.previewVideoUrl && course.previewVideoProvider && course.previewVideoProvider !== "NONE"
       ? course.previewVideoProvider
       : firstFreeVideoLesson?.videoProvider ?? "NONE";
   const cardPreviewRawUrl =
     course.previewVideoUrl || firstFreeVideoLesson?.videoUrl || undefined;
-  const cardPreviewEmbedUrl = getSafePreviewUrl(cardPreviewProvider, cardPreviewRawUrl);
+  const cardPreviewEmbedConfig =
+    course.previewEmbedConfig ?? firstFreeVideoLesson?.embedConfig;
+  const hasCardPreview = cardPreviewProvider !== "NONE" && Boolean(cardPreviewRawUrl);
 
   async function handleEnroll() {
     if (!isAuthenticated) {
@@ -155,7 +146,7 @@ export function PublicCourseDetailClient({
     }
 
     if (isEnrolled) {
-      router.push(`/learn/courses/${course.id}`);
+      router.push(`/learn?courseId=${course.id}`);
       return;
     }
 
@@ -179,7 +170,7 @@ export function PublicCourseDetailClient({
 
       if (res.alreadyEnrolled || res.status === "ACTIVE" || res.status === "COMPLETED") {
         toast.success("Enrolled! Opening course player...");
-        router.push(`/learn/courses/${course.id}`);
+        router.push(`/learn?courseId=${course.id}`);
         return;
       }
 
@@ -217,7 +208,7 @@ export function PublicCourseDetailClient({
                 }),
               });
               toast.success("Payment verified! Enrollment activated.");
-              router.push(`/learn/courses/${course.id}`);
+              router.push(`/learn?courseId=${course.id}`);
             } catch (err) {
               toast.error(err instanceof Error ? err.message : "Payment verification failed");
             }
@@ -237,16 +228,13 @@ export function PublicCourseDetailClient({
     }
   }
 
-  const previewUrl = previewLesson
-    ? getSafePreviewUrl(previewLesson.videoProvider, previewLesson.videoUrl)
-    : null;
   const coursePath = `/site/${siteSlug}/courses/${course.slug || course.id}`;
 
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col",
-        isDark ? "bg-slate-950 text-slate-50" : "bg-slate-50/70 text-slate-900"
+        "flex min-h-screen flex-col transition-colors",
+        isDark ? "dark bg-slate-950 text-slate-50" : "bg-slate-50/70 text-slate-900"
       )}
     >
       <header
@@ -299,6 +287,20 @@ export function PublicCourseDetailClient({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setModeOverride(isDark ? "light" : "dark")}
+              title={`Switch to ${isDark ? "light" : "dark"} mode`}
+              aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
+              className={cn(
+                "inline-flex h-8.5 w-8.5 cursor-pointer items-center justify-center rounded-full border transition",
+                isDark
+                  ? "border-slate-700 bg-slate-900 text-slate-100 hover:bg-slate-800"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+              )}
+            >
+              {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+            </button>
             {!isAuthenticated && (
               <Link
                 href={`/learn/sign-up?next=${encodeURIComponent(coursePath)}`}
@@ -325,22 +327,24 @@ export function PublicCourseDetailClient({
       </header>
 
       <section
-        className="bg-slate-950 py-12 text-white"
+        className="bg-slate-950 py-8 text-white sm:py-10"
         style={{
-          backgroundImage: `radial-gradient(circle at top left, ${primaryColor}2e, transparent 55%)`,
+          backgroundImage: `radial-gradient(circle at top left, ${primaryColor}33, transparent 55%)`,
         }}
       >
-        <div className="mx-auto grid max-w-6xl gap-8 px-4 sm:px-6 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-8">
+        <div className="mx-auto grid max-w-6xl items-center gap-6 px-4 sm:px-6 lg:grid-cols-12 lg:gap-8">
+          <div className="space-y-4 lg:col-span-7">
             <div className="flex flex-wrap gap-2">
               <Badge style={{ backgroundColor: `${primaryColor}33`, color: "#fff", borderColor: `${primaryColor}66` }}>
                 {course.level}
               </Badge>
               {course.category && <Badge className="bg-white/15 text-white">{course.category}</Badge>}
             </div>
-            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">{course.title}</h1>
-            {course.subtitle && <p className="text-base text-slate-300">{course.subtitle}</p>}
-            <div className="flex flex-wrap items-center gap-5 pt-2 text-xs text-slate-300">
+            <h1 className="text-2xl font-extrabold tracking-tight sm:text-4xl">{course.title}</h1>
+            <p className="line-clamp-2 max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-base">
+              {course.subtitle || course.description}
+            </p>
+            <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-300 sm:gap-5">
               <span className="flex items-center gap-1.5">
                 <UserCheck className="h-4 w-4" style={{ color: primaryColor }} />
                 Instructor: <strong className="text-white">{course.instructorName}</strong>
@@ -358,60 +362,61 @@ export function PublicCourseDetailClient({
             </div>
           </div>
 
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-5">
             <Card
               className={cn(
-                "overflow-hidden rounded-3xl shadow-2xl",
+                "gap-0 overflow-hidden rounded-3xl p-0 shadow-2xl",
                 isDark ? "border-slate-800 bg-slate-900 text-slate-100" : "border-slate-800 bg-white text-slate-900"
               )}
             >
-              <div className="relative aspect-video w-full bg-slate-900">
-                {playingHeaderPreview && cardPreviewEmbedUrl ? (
-                  cardPreviewProvider === "MP4" ? (
-                    <video src={cardPreviewEmbedUrl} controls autoPlay className="h-full w-full object-cover" />
-                  ) : (
-                    <iframe
-                      src={cardPreviewEmbedUrl}
-                      title={`${course.title} preview`}
-                      className="h-full w-full"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
+              {playingHeaderPreview && hasCardPreview ? (
+                <UnifiedVideoPlayer
+                  title={`${course.title} preview`}
+                  provider={cardPreviewProvider}
+                  videoUrl={cardPreviewRawUrl}
+                  embedConfig={cardPreviewEmbedConfig}
+                  autoPlay
+                />
+              ) : (
+                <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
+                  {course.thumbnailUrl ? (
+                    <Image
+                      src={course.thumbnailUrl}
+                      alt={course.title}
+                      fill
+                      sizes="(max-width: 1024px) 100vw, 460px"
+                      className="object-cover"
+                      unoptimized
                     />
-                  )
-                ) : (
-                  <>
-                    {course.thumbnailUrl ? (
-                      <Image src={course.thumbnailUrl} alt={course.title} fill className="object-cover" unoptimized />
-                    ) : (
-                      <div
-                        className="flex h-full items-center justify-center"
-                        style={{ backgroundColor: `${primaryColor}22`, color: primaryColor }}
+                  ) : (
+                    <div
+                      className="flex h-full items-center justify-center"
+                      style={{ backgroundColor: `${primaryColor}22`, color: primaryColor }}
+                    >
+                      <GraduationCap className="h-12 w-12" />
+                    </div>
+                  )}
+                  {hasCardPreview && (
+                    <button
+                      type="button"
+                      onClick={() => setPlayingHeaderPreview(true)}
+                      className="group absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/45 text-white transition hover:bg-slate-950/60"
+                    >
+                      <span
+                        className="flex h-14 w-14 items-center justify-center rounded-full shadow-lg transition group-hover:scale-110"
+                        style={{ backgroundColor: primaryColor }}
                       >
-                        <GraduationCap className="h-12 w-12" />
-                      </div>
-                    )}
-                    {cardPreviewEmbedUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setPlayingHeaderPreview(true)}
-                        className="group absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/45 text-white transition hover:bg-slate-950/60"
-                      >
-                        <span
-                          className="flex h-14 w-14 items-center justify-center rounded-full shadow-lg transition group-hover:scale-110"
-                          style={{ backgroundColor: primaryColor }}
-                        >
-                          <Play className="ml-0.5 h-6 w-6 fill-current text-white" />
-                        </span>
-                        <span className="rounded-full bg-black/70 px-3 py-1 text-xs font-semibold">
-                          Preview this course
-                        </span>
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
+                        <Play className="ml-0.5 h-6 w-6 fill-current text-white" />
+                      </span>
+                      <span className="rounded-full bg-black/70 px-3 py-1 text-xs font-semibold">
+                        Preview this course
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
 
-              <CardContent className="space-y-4 p-6">
+              <CardContent className="space-y-3.5 p-5">
                 <div className="flex items-baseline gap-2.5">
                   <span className="text-3xl font-black">
                     {effectiveMinor === 0 ? "Free" : formatMoney(effectiveMinor, course.currency)}
@@ -454,15 +459,42 @@ export function PublicCourseDetailClient({
         </div>
       </section>
 
-      <main className="mx-auto grid w-full max-w-6xl flex-1 gap-8 px-4 py-10 sm:px-6 lg:grid-cols-12">
-        <div className="space-y-8 lg:col-span-8">
-          <Card className={cn("rounded-3xl p-6", isDark && "border-slate-800 bg-slate-900 text-slate-100")}>
+      <main className="mx-auto grid w-full max-w-6xl flex-1 items-start gap-6 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-8">
+        {/* Right Column on Desktop, First (Collapsed) on Mobile: About This Course */}
+        <div className="order-1 lg:order-2 lg:col-span-5">
+          <Card className={cn("rounded-3xl p-5 sm:p-6", isDark && "border-slate-800 bg-slate-900 text-slate-100")}>
             <h2 className="mb-3 text-lg font-bold">About This Course</h2>
-            <p className={cn("whitespace-pre-wrap text-sm leading-relaxed", isDark ? "text-slate-300" : "text-slate-600")}>
+            <p
+              className={cn(
+                "whitespace-pre-wrap text-sm leading-relaxed transition-all",
+                !aboutExpanded && "line-clamp-3",
+                isDark ? "text-slate-300" : "text-slate-600"
+              )}
+            >
               {course.description}
             </p>
-            {course.instructorBio && (
-              <div className={cn("mt-5 rounded-2xl p-4", isDark ? "bg-slate-800/70" : "bg-slate-50")}>
+            {(course.description.length > 160 || course.description.split("\n").length > 3) && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setAboutExpanded((v) => !v)}
+                className="mt-2 h-7 cursor-pointer px-2 text-xs font-semibold"
+                style={{ color: primaryColor }}
+              >
+                {aboutExpanded ? (
+                  <>
+                    <ChevronUp className="mr-1 h-3.5 w-3.5" /> Show less
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="mr-1 h-3.5 w-3.5" /> Read more
+                  </>
+                )}
+              </Button>
+            )}
+            {course.instructorBio && aboutExpanded && (
+              <div className={cn("mt-4 rounded-2xl p-4", isDark ? "bg-slate-800/70" : "bg-slate-50")}>
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
                   Instructor · {course.instructorName}
                 </div>
@@ -472,8 +504,11 @@ export function PublicCourseDetailClient({
               </div>
             )}
           </Card>
+        </div>
 
-          <Card className={cn("rounded-3xl p-6", isDark && "border-slate-800 bg-slate-900 text-slate-100")}>
+        {/* Left Column on Desktop, Second on Mobile: Curriculum Only */}
+        <div className="order-2 lg:order-1 lg:col-span-7">
+          <Card className={cn("rounded-3xl p-5 sm:p-6", isDark && "border-slate-800 bg-slate-900 text-slate-100")}>
             <h2 className="mb-4 text-lg font-bold">Course Curriculum</h2>
             {sections.length === 0 ? (
               <p className="text-sm text-slate-400">Curriculum modules are being updated.</p>
@@ -508,13 +543,13 @@ export function PublicCourseDetailClient({
                         >
                           <div className="flex items-center gap-2.5">
                             {lesson.isFreePreview ? (
-                              <Play className="h-4 w-4" style={{ color: primaryColor }} />
+                              <Play className="h-4 w-4 shrink-0" style={{ color: primaryColor }} />
                             ) : (
-                              <Lock className="h-4 w-4 text-slate-400" />
+                              <Lock className="h-4 w-4 shrink-0 text-slate-400" />
                             )}
                             <span className="font-medium">{lesson.title}</span>
                           </div>
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex shrink-0 items-center gap-2.5">
                             {lesson.isFreePreview && (
                               <Button
                                 size="sm"
@@ -574,18 +609,15 @@ export function PublicCourseDetailClient({
               </Button>
             </div>
             <div className="p-4">
-              {previewUrl ? (
-                previewLesson.videoProvider === "MP4" ? (
-                  <video src={previewUrl} controls className="aspect-video w-full rounded-xl" />
-                ) : (
-                  <iframe
-                    src={previewUrl}
+              {previewLesson.videoUrl ? (
+                <div className="overflow-hidden rounded-xl">
+                  <UnifiedVideoPlayer
                     title={previewLesson.title}
-                    className="aspect-video w-full rounded-xl"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
+                    provider={previewLesson.videoProvider}
+                    videoUrl={previewLesson.videoUrl}
+                    embedConfig={previewLesson.embedConfig}
                   />
-                )
+                </div>
               ) : (
                 <p className="py-10 text-center text-sm text-slate-300">
                   {previewLesson.description || "Preview available after enrollment."}

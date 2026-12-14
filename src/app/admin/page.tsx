@@ -37,6 +37,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ModeToggle } from "@/components/mode-toggle";
+import { AdminFinancePanel } from "@/components/admin/admin-finance-panel";
 import { cn } from "@/lib/utils";
 
 interface AdminOverviewData {
@@ -103,7 +104,7 @@ interface AdminCategoryItem {
   templateId: string | null;
 }
 
-type AdminTab = "overview" | "users" | "businesses" | "categories" | "messages" | "analytics";
+type AdminTab = "overview" | "finance" | "users" | "businesses" | "categories" | "messages" | "analytics";
 
 export default function AdminDashboardPage() {
   const router = useRouter();
@@ -371,6 +372,7 @@ export default function AdminDashboardPage() {
     badge?: number;
   }> = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "finance", label: "Finance", icon: DollarSign },
     { id: "users", label: "Users", icon: Users, badge: data.stats.totalUsers },
     { id: "businesses", label: "Businesses & Domains", icon: Globe },
     { id: "categories", label: "Categories", icon: FolderTree, badge: categories.length },
@@ -647,6 +649,8 @@ export default function AdminDashboardPage() {
               </div>
             </>
           )}
+
+          {activeTab === "finance" && <AdminFinancePanel />}
 
           {activeTab === "users" && (
             <Card className="border-border/70 shadow-sm">

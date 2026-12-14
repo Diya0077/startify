@@ -9,12 +9,14 @@ export interface PlanEntitlements {
   maxCustomers: number | null;
   maxBookings: number | null;
   maxInvoices: number | null;
+  maxCourses: number | null;
   maxTeamMembers: number | null;
   maxMediaAssets: number | null;
   aiRequestsPerMonth: number | null;
   platformBranding: boolean;
   customDomain: boolean;
   maxCustomDomains: number | null;
+  customHtmlEnabled: boolean;
   aiEnabled: boolean;
   industryModuleLimit: number | null;
   advancedCrm: boolean;
@@ -56,12 +58,14 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       maxCustomers: 10,
       maxBookings: 10,
       maxInvoices: 10,
+      maxCourses: 3,
       maxTeamMembers: 1,
       maxMediaAssets: 15,
       aiRequestsPerMonth: 0,
       platformBranding: true,
       customDomain: true,
       maxCustomDomains: 1,
+      customHtmlEnabled: false,
       aiEnabled: false,
       industryModuleLimit: 0,
       advancedCrm: false,
@@ -81,6 +85,7 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
     features: [
       "Unlimited customers, bookings & invoices",
       "Custom domain capability",
+      "Custom HTML pages & HTML import/export",
       "Basic CRM & analytics",
       "1 industry module included",
     ],
@@ -90,12 +95,14 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       maxCustomers: null,
       maxBookings: null,
       maxInvoices: null,
+      maxCourses: 50,
       maxTeamMembers: 3,
       maxMediaAssets: 100,
       aiRequestsPerMonth: 0,
       platformBranding: false,
       customDomain: true,
       maxCustomDomains: 3,
+      customHtmlEnabled: true,
       aiEnabled: false,
       industryModuleLimit: 1,
       advancedCrm: false,
@@ -126,12 +133,14 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       maxCustomers: null,
       maxBookings: null,
       maxInvoices: null,
+      maxCourses: null,
       maxTeamMembers: 15,
       maxMediaAssets: 500,
       aiRequestsPerMonth: 150,
       platformBranding: false,
       customDomain: true,
       maxCustomDomains: 10,
+      customHtmlEnabled: true,
       aiEnabled: true,
       industryModuleLimit: 3,
       advancedCrm: true,
@@ -161,12 +170,14 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       maxCustomers: null,
       maxBookings: null,
       maxInvoices: null,
+      maxCourses: null,
       maxTeamMembers: null,
       maxMediaAssets: 2500,
       aiRequestsPerMonth: 500,
       platformBranding: false,
       customDomain: true,
       maxCustomDomains: 10,
+      customHtmlEnabled: true,
       aiEnabled: true,
       industryModuleLimit: null,
       advancedCrm: true,
@@ -195,12 +206,14 @@ export const PLANS: Record<PlanId, PlanDefinition> = {
       maxCustomers: null,
       maxBookings: null,
       maxInvoices: null,
+      maxCourses: null,
       maxTeamMembers: null,
       maxMediaAssets: null,
       aiRequestsPerMonth: null,
       platformBranding: false,
       customDomain: true,
       maxCustomDomains: 10,
+      customHtmlEnabled: true,
       aiEnabled: true,
       industryModuleLimit: null,
       advancedCrm: true,

@@ -1,7 +1,10 @@
 import crypto from "node:crypto";
-import Razorpay from "razorpay";
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db/mongoose";
+import {
+  buildSafeEmbedConfigForLesson,
+  detectAndValidateVideoUrl,
+} from "@/server/integrations/video-providers/registry";
 import {
   Business,
   Course,
@@ -11,30 +14,25 @@ import {
   CourseProgress,
   CoursePurchase,
   CourseSection,
+  Invoice,
   LearnerProfile,
   User,
   Website,
-  WebsitePaymentConfig,
+  type VideoProvider,
 } from "@/server/models";
 import { AppError } from "@/server/security/http";
 import { recordAuditLog } from "@/server/services/audit.service";
+import { backfillCourseInvoices } from "@/server/services/billing.service";
+import { syncLearnerToCustomer } from "@/server/services/crm.service";
+import { assertPlanLimit } from "@/server/services/entitlement.service";
+import {
+  createMarketplaceCourseCheckoutOrder,
+  finalizeCapturedMarketplacePayment,
+  processFinancialRefund,
+  verifyAndCaptureMarketplaceCoursePayment,
+} from "@/server/services/marketplace-finance.service";
+import { getBusinessVideoContext } from "@/server/services/video-integration.service";
 import type { TemplateSampleCourse } from "@/lib/constants/website-templates";
-
-function getEncryptionKey(): Buffer {
-  const secret =
-    process.env.AUTH_JWT_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    "startify-dev-secret-key-32bytes!";
-  return crypto.createHash("sha256").update(secret).digest();
-}
-
-function decryptSecret(payload: string): string {
-  const [ivHex, tagHex, dataHex] = payload.split(":");
-  if (!ivHex || !tagHex || !dataHex) return "";
-  const decipher = crypto.createDecipheriv("aes-256-gcm", getEncryptionKey(), Buffer.from(ivHex, "hex"));
-  decipher.setAuthTag(Buffer.from(tagHex, "hex"));
-  return Buffer.concat([decipher.update(Buffer.from(dataHex, "hex")), decipher.final()]).toString("utf8");
-}
 
 export const PLATFORM_COURSE_COMMISSION_PCT = 20;
 
@@ -55,33 +53,17 @@ export function computeCourseRevenueSplit(amountMinor: number): {
   };
 }
 
-export function detectSafeVideoProvider(rawUrl?: string): {
-  provider: "YOUTUBE" | "VIMEO" | "MP4" | "NONE";
+export function detectSafeVideoProvider(
+  rawUrl?: string,
+  preferredProvider?: VideoProvider
+): {
+  provider: VideoProvider;
   normalizedUrl: string;
+  resourceId?: string;
+  privacyHash?: string;
+  embedUrl?: string;
 } {
-  const trimmed = (rawUrl ?? "").trim();
-  if (!trimmed) return { provider: "NONE", normalizedUrl: "" };
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new AppError("INVALID_VIDEO_URL", "Please enter a valid https:// video URL.", 400);
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new AppError("INVALID_VIDEO_URL", "Only http/https video URLs are supported.", 400);
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  if (host.includes("youtube.com") || host === "youtu.be") {
-    return { provider: "YOUTUBE", normalizedUrl: trimmed };
-  }
-  if (host.includes("vimeo.com")) {
-    return { provider: "VIMEO", normalizedUrl: trimmed };
-  }
-  if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(parsed.pathname)) {
-    return { provider: "MP4", normalizedUrl: trimmed };
-  }
-  return { provider: "MP4", normalizedUrl: trimmed };
+  return detectAndValidateVideoUrl(rawUrl, preferredProvider);
 }
 
 function slugifyCourseTitle(title: string): string {
@@ -156,6 +138,7 @@ export async function createBusinessCourse(
   }
 ) {
   await connectDB();
+  await assertPlanLimit(businessId, "courses");
   const bId = new Types.ObjectId(businessId);
   const baseSlug = slugifyCourseTitle(input.title);
   let slug = baseSlug;
@@ -337,7 +320,17 @@ export async function upsertCourseLesson(
     description?: string;
     durationMinutes?: number;
     isFreePreview?: boolean;
+    isVisible?: boolean;
     videoUrl?: string;
+    videoProvider?: VideoProvider;
+    videoThumbnailUrl?: string;
+    videoAvailabilityStatus?:
+      | "AVAILABLE"
+      | "UNAVAILABLE"
+      | "DELETED"
+      | "PRIVATE"
+      | "RESTRICTED"
+      | "UNKNOWN";
     resources?: Array<{ id: string; title: string; url: string; type: "PDF" | "LINK" | "ASSIGNMENT" }>;
     quizQuestions?: Array<{ id: string; question: string; options: string[]; correctIndex: number }>;
   }
@@ -349,7 +342,12 @@ export async function upsertCourseLesson(
   const secExists = await CourseSection.exists({ _id: sId, courseId: cId, businessId: bId });
   if (!secExists) throw new AppError("NOT_FOUND", "Course section not found.", 404);
 
-  const { provider, normalizedUrl } = detectSafeVideoProvider(input.videoUrl);
+  const prelim = detectAndValidateVideoUrl(input.videoUrl, input.videoProvider);
+  const context = await getBusinessVideoContext(businessId, prelim.provider);
+  const validated =
+    prelim.provider === "IMAGEKIT"
+      ? detectAndValidateVideoUrl(input.videoUrl, "IMAGEKIT", context)
+      : prelim;
 
   if (input.lessonId && Types.ObjectId.isValid(input.lessonId)) {
     const updated = await CourseLesson.findOneAndUpdate(
@@ -361,8 +359,16 @@ export async function upsertCourseLesson(
           description: input.description?.trim(),
           durationMinutes: Math.max(0, Math.round(input.durationMinutes ?? 10)),
           isFreePreview: Boolean(input.isFreePreview),
-          videoUrl: normalizedUrl || undefined,
-          videoProvider: provider,
+          ...(typeof input.isVisible === "boolean" ? { isVisible: input.isVisible } : {}),
+          videoUrl: validated.normalizedUrl || undefined,
+          videoProvider: validated.provider,
+          videoResourceId: validated.resourceId,
+          videoPrivacyHash: validated.privacyHash,
+          videoEmbedUrl: validated.embedUrl,
+          ...(input.videoThumbnailUrl ? { videoThumbnailUrl: input.videoThumbnailUrl } : {}),
+          ...(input.videoAvailabilityStatus
+            ? { videoAvailabilityStatus: input.videoAvailabilityStatus }
+            : {}),
           ...(Array.isArray(input.resources) ? { resources: input.resources } : {}),
           ...(Array.isArray(input.quizQuestions) ? { quizQuestions: input.quizQuestions } : {}),
         },
@@ -384,13 +390,97 @@ export async function upsertCourseLesson(
     order: count,
     durationMinutes: Math.max(0, Math.round(input.durationMinutes ?? 10)),
     isFreePreview: Boolean(input.isFreePreview),
-    videoUrl: normalizedUrl || undefined,
-    videoProvider: provider,
+    isVisible: input.isVisible !== false,
+    videoUrl: validated.normalizedUrl || undefined,
+    videoProvider: validated.provider,
+    videoResourceId: validated.resourceId,
+    videoPrivacyHash: validated.privacyHash,
+    videoEmbedUrl: validated.embedUrl,
+    videoThumbnailUrl: input.videoThumbnailUrl,
+    videoAvailabilityStatus: input.videoAvailabilityStatus ?? "UNKNOWN",
     resources: input.resources ?? [],
     quizQuestions: input.quizQuestions ?? [],
   });
   await recalculateCourseStats(cId);
   return { ...created.toObject(), id: created._id.toString() };
+}
+
+export async function reorderCourseSections(
+  businessId: string,
+  courseId: string,
+  sectionIds: string[]
+) {
+  await connectDB();
+  if (!Types.ObjectId.isValid(courseId)) throw new AppError("INVALID_ID", "Invalid course ID.", 400);
+  const bId = new Types.ObjectId(businessId);
+  const cId = new Types.ObjectId(courseId);
+  const exists = await Course.exists({ _id: cId, businessId: bId });
+  if (!exists) throw new AppError("NOT_FOUND", "Course not found.", 404);
+
+  const validIds = sectionIds.filter((id) => Types.ObjectId.isValid(id));
+  if (validIds.length > 0) {
+    await CourseSection.bulkWrite(
+      validIds.map((id, idx) => ({
+        updateOne: {
+          filter: { _id: new Types.ObjectId(id), courseId: cId, businessId: bId },
+          update: { $set: { order: idx } },
+        },
+      }))
+    );
+  }
+  return { reordered: true };
+}
+
+export async function reorderCourseLessons(
+  businessId: string,
+  courseId: string,
+  sections: Array<{ sectionId: string; lessonIds: string[] }>
+) {
+  await connectDB();
+  if (!Types.ObjectId.isValid(courseId)) throw new AppError("INVALID_ID", "Invalid course ID.", 400);
+  const bId = new Types.ObjectId(businessId);
+  const cId = new Types.ObjectId(courseId);
+  const exists = await Course.exists({ _id: cId, businessId: bId });
+  if (!exists) throw new AppError("NOT_FOUND", "Course not found.", 404);
+
+  const validSectionIds = sections
+    .map((s) => s.sectionId)
+    .filter((id) => Types.ObjectId.isValid(id))
+    .map((id) => new Types.ObjectId(id));
+  const ownedSections = await CourseSection.find({
+    _id: { $in: validSectionIds },
+    courseId: cId,
+    businessId: bId,
+  })
+    .select("_id")
+    .lean();
+  const ownedSectionSet = new Set(ownedSections.map((s) => s._id.toString()));
+
+  const ops: Array<{
+    updateOne: {
+      filter: { _id: Types.ObjectId; courseId: Types.ObjectId; businessId: Types.ObjectId };
+      update: { $set: { sectionId: Types.ObjectId; order: number } };
+    };
+  }> = [];
+
+  for (const group of sections) {
+    if (!ownedSectionSet.has(group.sectionId)) continue;
+    const sObjId = new Types.ObjectId(group.sectionId);
+    group.lessonIds.forEach((lId, idx) => {
+      if (!Types.ObjectId.isValid(lId)) return;
+      ops.push({
+        updateOne: {
+          filter: { _id: new Types.ObjectId(lId), courseId: cId, businessId: bId },
+          update: { $set: { sectionId: sObjId, order: idx } },
+        },
+      });
+    });
+  }
+
+  if (ops.length > 0) {
+    await CourseLesson.bulkWrite(ops);
+  }
+  return { reordered: true };
 }
 
 export async function deleteCourseLesson(businessId: string, courseId: string, lessonId: string) {
@@ -620,6 +710,12 @@ export async function manualEnrollLearnerByEmail(
     metadata: { courseId, learnerEmail: learner.email },
   });
 
+  await syncLearnerToCustomer({
+    businessId,
+    learnerUserId: learner._id.toString(),
+    courseTitle: course.title,
+  });
+
   return { id: enrollment._id.toString(), learnerName: learner.name, status: enrollment.status };
 }
 
@@ -700,13 +796,18 @@ export async function getPublicCourseDetailBySlug(slug: string, courseIdOrSlug: 
   const course = await Course.findOne(query).lean();
   if (!course) return null;
 
-  const [sections, lessons] = await Promise.all([
+  const [sections, lessons, imagekitContext] = await Promise.all([
     CourseSection.find({ courseId: course._id, businessId: website.businessId })
       .sort({ order: 1, createdAt: 1 })
       .lean(),
-    CourseLesson.find({ courseId: course._id, businessId: website.businessId })
+    CourseLesson.find({
+      courseId: course._id,
+      businessId: website.businessId,
+      isVisible: { $ne: false },
+    })
       .sort({ order: 1, createdAt: 1 })
       .lean(),
+    getBusinessVideoContext(website.businessId.toString(), "IMAGEKIT"),
   ]);
 
   return {
@@ -716,7 +817,18 @@ export async function getPublicCourseDetailBySlug(slug: string, courseIdOrSlug: 
       branding: website.branding,
       theme: website.theme,
     },
-    course: { ...course, id: course._id.toString() },
+    course: {
+      ...course,
+      id: course._id.toString(),
+      previewEmbedConfig:
+        course.previewVideoUrl && course.previewVideoProvider && course.previewVideoProvider !== "NONE"
+          ? buildSafeEmbedConfigForLesson({
+              provider: course.previewVideoProvider,
+              videoUrl: course.previewVideoUrl,
+              context: course.previewVideoProvider === "IMAGEKIT" ? imagekitContext : undefined,
+            })
+          : undefined,
+    },
     sections: sections.map((s) => ({
       id: s._id.toString(),
       title: s.title,
@@ -730,6 +842,16 @@ export async function getPublicCourseDetailBySlug(slug: string, courseIdOrSlug: 
           // Strictly strip protected video & resource URLs from public responses!
           videoUrl: l.isFreePreview ? l.videoUrl : undefined,
           videoProvider: l.isFreePreview ? l.videoProvider : "NONE",
+          embedConfig: l.isFreePreview
+            ? buildSafeEmbedConfigForLesson({
+                provider: l.videoProvider,
+                videoUrl: l.videoUrl,
+                resourceId: l.videoResourceId,
+                privacyHash: l.videoPrivacyHash,
+                thumbnailUrl: l.videoThumbnailUrl,
+                context: l.videoProvider === "IMAGEKIT" ? imagekitContext : undefined,
+              })
+            : undefined,
           description: l.isFreePreview ? l.description : undefined,
         })),
     })),
@@ -806,6 +928,12 @@ export async function enrollFreeCourse(learnerUserId: string, courseId: string) 
     { upsert: true }
   );
 
+  await syncLearnerToCustomer({
+    businessId: course.businessId.toString(),
+    learnerUserId,
+    courseTitle: course.title,
+  });
+
   return { enrollmentId: enrollment._id.toString(), status: enrollment.status };
 }
 
@@ -829,98 +957,11 @@ export async function createPaidCourseOrder(
     return enrollFreeCourse(learnerUserId, courseId);
   }
 
-  const lId = new Types.ObjectId(learnerUserId);
-  const activeEnrollment = await CourseEnrollment.findOne({
-    courseId: course._id,
-    learnerUserId: lId,
-    status: { $in: ["ACTIVE", "COMPLETED"] },
-  }).lean();
-  if (activeEnrollment) {
-    return { alreadyEnrolled: true, enrollmentId: activeEnrollment._id.toString() };
-  }
-
-  const existingPurchase = await CoursePurchase.findOne({ idempotencyKey }).lean();
-  if (existingPurchase?.razorpayOrderId) {
-    const bizPay = await WebsitePaymentConfig.findOne({ businessId: course.businessId }).lean();
-    const keyId = bizPay?.razorpay?.enabled ? bizPay.razorpay.keyId : process.env.RAZORPAY_KEY_ID;
-    return {
-      orderId: existingPurchase.razorpayOrderId,
-      amountMinor: existingPurchase.amountMinor,
-      currency: existingPurchase.currency,
-      keyId: keyId ?? "",
-      purchaseId: existingPurchase._id.toString(),
-    };
-  }
-
-  const bizPay = await WebsitePaymentConfig.findOne({ businessId: course.businessId }).select(
-    "+razorpay.keySecretEncrypted"
-  );
-
-  let keyId = "";
-  let keySecret = "";
-  if (bizPay?.razorpay?.enabled && bizPay.razorpay.keyId && bizPay.razorpay.keySecretEncrypted) {
-    keyId = bizPay.razorpay.keyId;
-    keySecret = decryptSecret(bizPay.razorpay.keySecretEncrypted);
-  } else if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
-    keyId = process.env.RAZORPAY_KEY_ID;
-    keySecret = process.env.RAZORPAY_KEY_SECRET;
-  } else {
-    throw new AppError(
-      "PAYMENT_NOT_CONFIGURED",
-      "Online Razorpay checkout is not configured for this business yet.",
-      400
-    );
-  }
-
-  const client = new Razorpay({ key_id: keyId, key_secret: keySecret });
-  const order = await client.orders.create({
-    amount: amountMinor,
-    currency: course.currency || "INR",
-    receipt: `CRS-${course._id.toString().slice(-6)}-${Date.now().toString(36)}`,
-    notes: {
-      flow: "LMS_COURSE_PURCHASE",
-      businessId: course.businessId.toString(),
-      courseId: course._id.toString(),
-      learnerUserId,
-    },
-  });
-
-  const split = computeCourseRevenueSplit(amountMinor);
-  const purchase = await CoursePurchase.create({
-    businessId: course.businessId,
-    courseId: course._id,
-    learnerUserId: lId,
-    amountMinor: split.amountMinor,
-    platformFeeMinor: split.platformFeeMinor,
-    creatorEarningMinor: split.creatorEarningMinor,
-    commissionRatePct: split.commissionRatePct,
-    currency: course.currency || "INR",
-    method: "RAZORPAY",
-    razorpayOrderId: order.id,
+  return createMarketplaceCourseCheckoutOrder({
+    learnerUserId,
+    courseId,
     idempotencyKey,
-    status: "CREATED",
   });
-
-  await CourseEnrollment.findOneAndUpdate(
-    { courseId: course._id, learnerUserId: lId },
-    {
-      $set: {
-        businessId: course.businessId,
-        purchaseId: purchase._id,
-        status: "PENDING",
-        accessSource: "RAZORPAY",
-      },
-    },
-    { upsert: true }
-  );
-
-  return {
-    keyId,
-    orderId: order.id,
-    amountMinor,
-    currency: course.currency || "INR",
-    purchaseId: purchase._id.toString(),
-  };
 }
 
 export async function verifyPaidCourseEnrollment(
@@ -932,85 +973,50 @@ export async function verifyPaidCourseEnrollment(
     razorpaySignature: string;
   }
 ) {
+  return verifyAndCaptureMarketplaceCoursePayment(learnerUserId, input);
+}
+
+export function isTechnologyCourseCategory(category?: string | null): boolean {
+  return typeof category === "string" && category.trim().toLowerCase() === "technology";
+}
+
+export async function assertLearnerHasTechnologyCourse(learnerUserId: string): Promise<void> {
   await connectDB();
-  const lId = new Types.ObjectId(learnerUserId);
-  const purchase = await CoursePurchase.findOne({
-    razorpayOrderId: input.razorpayOrderId,
-    courseId: new Types.ObjectId(input.courseId),
-    learnerUserId: lId,
+  if (!Types.ObjectId.isValid(learnerUserId)) {
+    throw new AppError("FORBIDDEN", "Access denied.", 403);
+  }
+  const enrollments = await CourseEnrollment.find({
+    learnerUserId: new Types.ObjectId(learnerUserId),
+    status: { $in: ["ACTIVE", "COMPLETED"] },
+  })
+    .select("courseId")
+    .lean();
+
+  if (enrollments.length === 0) {
+    throw new AppError(
+      "COMPILER_REQUIRES_TECH_COURSE",
+      "The Code Compiler is available to students enrolled in Technology courses.",
+      403
+    );
+  }
+
+  const hasTech = await Course.exists({
+    _id: { $in: enrollments.map((e) => e.courseId) },
+    category: { $regex: /^\s*technology\s*$/i },
   });
 
-  if (!purchase) {
-    throw new AppError("NOT_FOUND", "Course purchase order not found.", 404);
+  if (!hasTech) {
+    throw new AppError(
+      "COMPILER_REQUIRES_TECH_COURSE",
+      "The Code Compiler is exclusively available for Technology category courses.",
+      403
+    );
   }
-
-  const bizPay = await WebsitePaymentConfig.findOne({ businessId: purchase.businessId }).select(
-    "+razorpay.keySecretEncrypted"
-  );
-
-  let keySecret = "";
-  if (bizPay?.razorpay?.enabled && bizPay.razorpay.keySecretEncrypted) {
-    keySecret = decryptSecret(bizPay.razorpay.keySecretEncrypted);
-  } else if (process.env.RAZORPAY_KEY_SECRET) {
-    keySecret = process.env.RAZORPAY_KEY_SECRET;
-  }
-
-  if (!keySecret) {
-    throw new AppError("PAYMENT_NOT_CONFIGURED", "Razorpay secret is not configured.", 400);
-  }
-
-  const expected = crypto
-    .createHmac("sha256", keySecret)
-    .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
-    .digest("hex");
-
-  if (expected !== input.razorpaySignature) {
-    purchase.status = "FAILED";
-    await purchase.save();
-    throw new AppError("INVALID_SIGNATURE", "Payment signature verification failed.", 400);
-  }
-
-  if (purchase.status !== "PAID") {
-    purchase.status = "PAID";
-    purchase.razorpayPaymentId = input.razorpayPaymentId;
-    purchase.paidAt = new Date();
-    await purchase.save();
-  }
-
-  const enrollment = await CourseEnrollment.findOneAndUpdate(
-    { courseId: purchase.courseId, learnerUserId: lId },
-    {
-      $set: {
-        businessId: purchase.businessId,
-        purchaseId: purchase._id,
-        status: "ACTIVE",
-        accessSource: "RAZORPAY",
-        enrolledAt: new Date(),
-      },
-    },
-    { upsert: true, returnDocument: "after" }
-  );
-
-  await CourseProgress.findOneAndUpdate(
-    { enrollmentId: enrollment._id },
-    {
-      $setOnInsert: {
-        enrollmentId: enrollment._id,
-        businessId: purchase.businessId,
-        courseId: purchase.courseId,
-        learnerUserId: lId,
-        completedLessonIds: [],
-        percentComplete: 0,
-      },
-    },
-    { upsert: true }
-  );
-
-  return { enrollmentId: enrollment._id.toString(), status: enrollment.status };
 }
 
 export async function getLearnerDashboardData(learnerUserId: string) {
   await connectDB();
+  await backfillCourseInvoices({ learnerUserId });
   const lId = new Types.ObjectId(learnerUserId);
 
   const [enrollments, purchases, progressDocs, certificates, profile] = await Promise.all([
@@ -1037,61 +1043,160 @@ export async function getLearnerDashboardData(learnerUserId: string) {
     ])
   ).map((id) => new Types.ObjectId(id));
 
-  const [courses, businesses, websites] = await Promise.all([
+  const [courses, businesses, websites, invoices, learnerUser] = await Promise.all([
     Course.find({ _id: { $in: courseIds } }).lean(),
-    Business.find({ _id: { $in: businessIds } }).select("name slug").lean(),
+    Business.find({ _id: { $in: businessIds } }).select("name slug email phone address taxInformation").lean(),
     Website.find({ businessId: { $in: businessIds } }).select("businessId slug branding theme").lean(),
+    Invoice.find({
+      $or: [
+        { coursePurchaseId: { $in: purchases.map((p) => p._id) } },
+        { learnerUserId: lId },
+      ],
+    }).lean(),
+    User.findById(lId).select("name email").lean(),
   ]);
 
   const courseMap = new Map(courses.map((c) => [c._id.toString(), c]));
   const bizMap = new Map(businesses.map((b) => [b._id.toString(), b]));
   const webMap = new Map(websites.map((w) => [w.businessId.toString(), w]));
+  const invoiceMap = new Map(
+    invoices
+      .filter((inv) => inv.coursePurchaseId)
+      .map((inv) => [inv.coursePurchaseId!.toString(), inv])
+  );
   const progressMap = new Map(progressDocs.map((p) => [p.enrollmentId.toString(), p]));
   const certMap = new Map(certificates.map((c) => [c.enrollmentId.toString(), c]));
 
+  const mappedEnrollments = enrollments.map((e) => {
+    const c = courseMap.get(e.courseId.toString());
+    const b = bizMap.get(e.businessId.toString());
+    const w = webMap.get(e.businessId.toString());
+    const prog = progressMap.get(e._id.toString());
+    const cert = certMap.get(e._id.toString());
+    const courseCategory = c?.category ?? "General";
+    return {
+      enrollmentId: e._id.toString(),
+      courseId: e.courseId.toString(),
+      courseTitle: c?.title ?? "Course",
+      courseCategory,
+      courseThumbnail: c?.thumbnailUrl,
+      instructorName: c?.instructorName ?? "",
+      totalLessons: c?.totalLessons ?? 0,
+      businessId: e.businessId.toString(),
+      businessName: w?.branding?.businessName || b?.name || "Academy",
+      businessSlug: w?.slug || b?.slug || "",
+      businessLogoUrl: w?.branding?.logoUrl,
+      businessTagline: w?.branding?.tagline,
+      primaryColor: w?.theme?.primaryColor || "#2563EB",
+      themeMode: (w?.theme?.mode === "dark" ? "dark" : "light") as "light" | "dark",
+      status: e.status,
+      percentComplete: prog?.percentComplete ?? 0,
+      lastLessonId: prog?.lastLessonId,
+      lastAccessedAt: e.lastAccessedAt ?? e.enrolledAt ?? e.createdAt,
+      certificateCode: cert?.certificateCode,
+      certificateIssuedAt: cert?.issuedAt ?? e.completedAt,
+    };
+  });
+
   return {
     profile: profile ?? { headline: "", bio: "", phone: "" },
-    enrollments: enrollments.map((e) => {
-      const c = courseMap.get(e.courseId.toString());
-      const b = bizMap.get(e.businessId.toString());
-      const w = webMap.get(e.businessId.toString());
-      const prog = progressMap.get(e._id.toString());
-      const cert = certMap.get(e._id.toString());
-      return {
-        enrollmentId: e._id.toString(),
-        courseId: e.courseId.toString(),
-        courseTitle: c?.title ?? "Course",
-        courseThumbnail: c?.thumbnailUrl,
-        instructorName: c?.instructorName ?? "",
-        totalLessons: c?.totalLessons ?? 0,
-        businessId: e.businessId.toString(),
-        businessName: w?.branding?.businessName || b?.name || "Academy",
-        businessSlug: w?.slug || b?.slug || "",
-        businessLogoUrl: w?.branding?.logoUrl,
-        businessTagline: w?.branding?.tagline,
-        primaryColor: w?.theme?.primaryColor || "#2563EB",
-        themeMode: w?.theme?.mode === "dark" ? "dark" : "light",
-        status: e.status,
-        percentComplete: prog?.percentComplete ?? 0,
-        lastLessonId: prog?.lastLessonId,
-        lastAccessedAt: e.lastAccessedAt ?? e.enrolledAt ?? e.createdAt,
-        certificateCode: cert?.certificateCode,
-        certificateIssuedAt: cert?.issuedAt ?? e.completedAt,
-      };
-    }),
+    hasTechnologyCourse: mappedEnrollments.some((e) =>
+      isTechnologyCourseCategory(e.courseCategory)
+    ),
+    enrollments: mappedEnrollments,
     purchases: purchases.map((p) => {
       const c = courseMap.get(p.courseId.toString());
       const b = bizMap.get(p.businessId.toString());
       const w = webMap.get(p.businessId.toString());
+      const inv = invoiceMap.get(p._id.toString());
+      const businessDisplayName = w?.branding?.businessName || b?.name || "Academy";
+      const issueIso = new Date(p.paidAt ?? p.createdAt).toISOString();
+
+      const resolvedInvoice = inv
+        ? {
+            id: inv._id.toString(),
+            invoiceNumber: inv.invoiceNumber,
+            status: inv.status,
+            currency: inv.currency,
+            gstType: inv.gstType,
+            issueDate: inv.issueDate.toISOString(),
+            dueDate: inv.dueDate.toISOString(),
+            businessSnapshot: inv.businessSnapshot,
+            customerSnapshot: inv.customerSnapshot,
+            items: inv.items,
+            subtotalMinor: inv.subtotalMinor,
+            discountMinor: inv.discountMinor,
+            taxTotalMinor: inv.taxTotalMinor,
+            cgstMinor: inv.cgstMinor,
+            sgstMinor: inv.sgstMinor,
+            igstMinor: inv.igstMinor,
+            totalMinor: inv.totalMinor,
+            amountPaidMinor: inv.amountPaidMinor,
+            balanceDueMinor: inv.balanceDueMinor,
+            notes: inv.notes,
+          }
+        : p.status === "PAID" && p.amountMinor > 0
+          ? {
+              id: `inv-${p._id.toString()}`,
+              invoiceNumber: `INV-${new Date(issueIso).getFullYear()}-${p._id
+                .toString()
+                .slice(-6)
+                .toUpperCase()}`,
+              status: "PAID" as const,
+              currency: p.currency || "INR",
+              gstType: "NONE" as const,
+              issueDate: issueIso,
+              dueDate: issueIso,
+              businessSnapshot: {
+                name: businessDisplayName,
+                legalName: b?.taxInformation?.legalName,
+                gstin: b?.taxInformation?.gstin,
+                email: b?.email,
+                phone: b?.phone,
+                address: b?.address,
+              },
+              customerSnapshot: {
+                name: learnerUser?.name || "Student",
+                email: learnerUser?.email,
+                phone: profile?.phone,
+              },
+              items: [
+                {
+                  name: c?.title ?? "Course Enrollment",
+                  quantity: 1,
+                  unitPriceMinor: p.amountMinor,
+                  taxRateBps: 0,
+                  taxAmountMinor: 0,
+                  totalMinor: p.amountMinor,
+                },
+              ],
+              subtotalMinor: p.amountMinor,
+              discountMinor: 0,
+              taxTotalMinor: 0,
+              cgstMinor: 0,
+              sgstMinor: 0,
+              igstMinor: 0,
+              totalMinor: p.amountMinor,
+              amountPaidMinor: p.amountMinor,
+              balanceDueMinor: 0,
+              notes: p.razorpayPaymentId
+                ? `Course checkout payment ref: ${p.razorpayPaymentId}`
+                : "Paid via Startify Learn Checkout",
+            }
+          : null;
+
       return {
         id: p._id.toString(),
         courseTitle: c?.title ?? "Course",
-        businessName: w?.branding?.businessName || b?.name || "Academy",
+        businessName: businessDisplayName,
+        businessLogoUrl: w?.branding?.logoUrl,
+        primaryColor: w?.theme?.primaryColor || "#2563EB",
         amountMinor: p.amountMinor,
         currency: p.currency,
         method: p.method,
         status: p.status,
         createdAt: p.createdAt,
+        invoice: resolvedInvoice,
       };
     }),
   };
@@ -1129,12 +1234,15 @@ export async function getProtectedCoursePlayerData(learnerUserId: string, course
   enrollment.lastAccessedAt = new Date();
   await enrollment.save();
 
-  const [business, website, sections, lessons, progress] = await Promise.all([
+  const [business, website, sections, lessons, progress, imagekitContext] = await Promise.all([
     Business.findById(course.businessId).select("name slug").lean(),
     Website.findOne({ businessId: course.businessId }).select("slug branding theme").lean(),
     CourseSection.find({ courseId: cId, businessId: course.businessId }).sort({ order: 1 }).lean(),
-    CourseLesson.find({ courseId: cId, businessId: course.businessId }).sort({ order: 1 }).lean(),
+    CourseLesson.find({ courseId: cId, businessId: course.businessId, isVisible: { $ne: false } })
+      .sort({ order: 1 })
+      .lean(),
     CourseProgress.findOne({ enrollmentId: enrollment._id }).lean(),
+    getBusinessVideoContext(course.businessId.toString(), "IMAGEKIT"),
   ]);
 
   return {
@@ -1160,7 +1268,19 @@ export async function getProtectedCoursePlayerData(learnerUserId: string, course
       title: s.title,
       lessons: lessons
         .filter((l) => l.sectionId.toString() === s._id.toString())
-        .map((l) => ({ ...l, id: l._id.toString(), sectionId: l.sectionId.toString() })),
+        .map((l) => ({
+          ...l,
+          id: l._id.toString(),
+          sectionId: l.sectionId.toString(),
+          embedConfig: buildSafeEmbedConfigForLesson({
+            provider: l.videoProvider,
+            videoUrl: l.videoUrl,
+            resourceId: l.videoResourceId,
+            privacyHash: l.videoPrivacyHash,
+            thumbnailUrl: l.videoThumbnailUrl,
+            context: l.videoProvider === "IMAGEKIT" ? imagekitContext : undefined,
+          }),
+        })),
     })),
   };
 }
@@ -1282,46 +1402,13 @@ export async function processLmsRazorpayWebhookEvent(params: {
     params.orderId &&
     params.paymentId
   ) {
-    const purchase = await CoursePurchase.findOne({ razorpayOrderId: params.orderId });
-    if (!purchase) return { handled: false };
-
-    if (purchase.status !== "PAID") {
-      purchase.status = "PAID";
-      purchase.razorpayPaymentId = params.paymentId;
-      purchase.paidAt = new Date();
-      await purchase.save();
-    }
-
-    const enrollment = await CourseEnrollment.findOneAndUpdate(
-      { courseId: purchase.courseId, learnerUserId: purchase.learnerUserId },
-      {
-        $set: {
-          businessId: purchase.businessId,
-          purchaseId: purchase._id,
-          status: "ACTIVE",
-          accessSource: "RAZORPAY",
-          enrolledAt: new Date(),
-        },
-      },
-      { upsert: true, returnDocument: "after" }
-    );
-
-    await CourseProgress.findOneAndUpdate(
-      { enrollmentId: enrollment._id },
-      {
-        $setOnInsert: {
-          enrollmentId: enrollment._id,
-          businessId: purchase.businessId,
-          courseId: purchase.courseId,
-          learnerUserId: purchase.learnerUserId,
-          completedLessonIds: [],
-          percentComplete: 0,
-        },
-      },
-      { upsert: true }
-    );
-
-    return { handled: true, enrollmentId: enrollment._id.toString() };
+    const res = await finalizeCapturedMarketplacePayment({
+      providerOrderId: params.orderId,
+      providerPaymentId: params.paymentId,
+      signatureVerified: true,
+    });
+    if (!res) return { handled: false };
+    return { handled: true, enrollmentId: res.enrollmentId };
   }
 
   if (params.eventType === "refund.processed") {
@@ -1331,14 +1418,14 @@ export async function processLmsRazorpayWebhookEvent(params: {
     const purchase = await CoursePurchase.findOne({ razorpayPaymentId: paymentId });
     if (!purchase) return { handled: false };
 
-    purchase.status = "REFUNDED";
-    purchase.refundedAt = new Date();
-    await purchase.save();
-
-    await CourseEnrollment.findOneAndUpdate(
-      { courseId: purchase.courseId, learnerUserId: purchase.learnerUserId },
-      { $set: { status: "REFUNDED" } }
-    );
+    await processFinancialRefund({
+      category: "LMS_MARKETPLACE",
+      businessId: purchase.businessId.toString(),
+      sourcePaymentId: paymentId,
+      reason: "Razorpay refund.processed",
+      actorId: "system_webhook",
+      idempotencyKey: `lms-wh-refund-${paymentId}`,
+    });
 
     return { handled: true, refundedPurchaseId: purchase._id.toString() };
   }

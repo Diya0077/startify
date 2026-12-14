@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Download, Printer } from "lucide-react";
+import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export interface CertificateCardProps {
@@ -611,29 +611,17 @@ export function CourseCertificateCard({
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant={dark ? "secondary" : "outline"}
-          onClick={() => window.print()}
-          className="h-8 text-xs"
-        >
-          <Printer className="mr-1.5 h-3.5 w-3.5" />
-          Print
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          onClick={handleDownloadPng}
-          disabled={downloading}
-          style={{ backgroundColor: accentColor }}
-          className="h-8 text-xs text-white hover:opacity-90"
-        >
-          <Download className="mr-1.5 h-3.5 w-3.5" />
-          {downloading ? "Exporting PNG..." : "Download Certificate PNG"}
-        </Button>
-      </div>
+      <Button
+        type="button"
+        size="sm"
+        onClick={handleDownloadPng}
+        disabled={downloading}
+        style={{ backgroundColor: accentColor }}
+        className="h-10 w-full cursor-pointer rounded-xl text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+      >
+        <Download className="mr-1.5 h-4 w-4" />
+        {downloading ? "Exporting PNG..." : "Download Certificate PNG"}
+      </Button>
     </div>
   );
 }

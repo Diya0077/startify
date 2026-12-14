@@ -78,6 +78,7 @@ import {
   type WidgetSettings,
 } from "@/lib/constants/elementor-tree";
 import { formatMoney } from "@/lib/money";
+import { sanitizeCustomPageHtml } from "@/lib/website-html";
 import { PublicContactForm } from "@/components/site/public-contact-form";
 import { PublicPaymentWidget } from "@/components/site/public-payment-widget";
 import { PublicReviewsSection } from "@/components/site/public-reviews-section";
@@ -512,6 +513,7 @@ export function StorefrontRenderer({
   onInlineUpdateWidget,
   onUpdateNavbar,
   treeOverride,
+  customHtmlOverride,
 }: {
   site: StorefrontData;
   isPreviewMode?: boolean;
@@ -524,6 +526,7 @@ export function StorefrontRenderer({
   onInlineUpdateWidget?: (nodeId: string, patch: Partial<WidgetSettings>) => void;
   onUpdateNavbar?: (patch: Partial<NavbarConfig>) => void;
   treeOverride?: LayoutTree;
+  customHtmlOverride?: string;
 }) {
   const [visitorModeOverride, setVisitorModeOverride] = useState<"light" | "dark" | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -638,7 +641,7 @@ export function StorefrontRenderer({
       case "text":
         return (
           <div style={styleObj} className={`flex flex-col ${alignClass} ${padCls} ${radCls}`}>
-            {(s.heading || (isPreviewMode && onInlineUpdateWidget)) && (
+            {(s.heading || (isPreviewMode && onInlineUpdateWidget && selectedBlock === node.id)) && (
               <InlineEditableText
                 as="h3"
                 editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
@@ -653,7 +656,8 @@ export function StorefrontRenderer({
               multiline
               richText
               editable={Boolean(isPreviewMode && onInlineUpdateWidget)}
-              value={s.body || "Click to edit this paragraph block inside your flex or grid container."}
+              value={s.body || (isPreviewMode && selectedBlock === node.id ? "Click to edit this paragraph block..." : "")}
+              placeholder="Click to edit paragraph..."
               onChange={(val) => onInlineUpdateWidget?.(node.id, { body: val })}
               className="whitespace-pre-line text-sm leading-7 opacity-85"
             />
@@ -1997,6 +2001,17 @@ export function StorefrontRenderer({
             </div>
           </section>
         );
+
+      case "html":
+        return (
+          <section
+            style={styleObj}
+            className={`startify-custom-html-root overflow-x-auto ${padCls} ${radCls}`}
+            dangerouslySetInnerHTML={{
+              __html: sanitizeCustomPageHtml(s.body || "<div class='p-6 text-sm'>Custom HTML block</div>"),
+            }}
+          />
+        );
     }
   }
 
@@ -2560,9 +2575,21 @@ export function StorefrontRenderer({
         </div>
       )}
 
-      {/* Recursive Layer-by-Layer Flexbox & Grid Canvas */}
+      {/* Recursive Layer-by-Layer Flexbox & Grid Canvas (or Sanitized Custom HTML Page) */}
       <main className="mx-auto max-w-6xl px-4 py-8 @lg:px-6 @lg:py-12">
-        {renderTreeNode(tree.rootId, 0, 1)}
+        {typeof customHtmlOverride === "string" ? (
+          <div
+            className="startify-custom-html-root min-h-[260px]"
+            dangerouslySetInnerHTML={{
+              __html: sanitizeCustomPageHtml(
+                customHtmlOverride ||
+                  "<div class='rounded-2xl border border-dashed p-10 text-center text-sm opacity-75'>Empty custom HTML page. Open HTML Code Editor to paste or import HTML.</div>"
+              ),
+            }}
+          />
+        ) : (
+          renderTreeNode(tree.rootId, 0, 1)
+        )}
       </main>
 
       {/* Floating Left-Side Stacked WhatsApp & Phone Dialer Dock */}

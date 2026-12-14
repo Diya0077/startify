@@ -181,9 +181,9 @@ export const updateWebsiteSchema = z.object({
 
 export const websitePageBlockSchema = z.object({
   id: z.string().min(1),
-  type: z.enum(["hero", "heading", "text", "image", "cta", "services", "gallery", "testimonials", "faqs", "contact", "spacer"]),
+  type: z.enum(["hero", "heading", "text", "image", "cta", "services", "gallery", "testimonials", "faqs", "contact", "spacer", "html"]),
   heading: z.string().trim().max(200).optional(),
-  body: z.string().trim().max(4000).optional(),
+  body: z.string().trim().max(20000).optional(),
   data: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -198,6 +198,8 @@ export const createWebsitePageSchema = z.object({
     .max(60)
     .refine((s) => !["services", "programs"].includes(s), "Reserved route slug"),
   isPublished: z.boolean().default(true),
+  pageMode: z.enum(["BLOCKS", "CUSTOM_HTML"]).default("BLOCKS"),
+  customHtml: z.string().max(200000).optional(),
   blocks: z.array(websitePageBlockSchema).max(40).default([]),
 });
 

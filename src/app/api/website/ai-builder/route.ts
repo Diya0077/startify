@@ -2,7 +2,7 @@ import { z } from "zod";
 import { requireTenantContext } from "@/server/auth/tenant";
 import { assertSameOrigin, handleApiError, ok } from "@/server/security/http";
 import { createRequestId } from "@/server/security/logger";
-import { layoutTreeSchema } from "@/lib/validators/page-schema";
+import { layoutTreeSchema, migrateAndValidateLayoutTree } from "@/lib/validators/page-schema";
 import { generateOrEditWebsiteLayout } from "@/server/services/ai-website-builder.service";
 import { Business } from "@/server/models";
 import { connectDB } from "@/server/db/mongoose";
@@ -10,7 +10,12 @@ import { connectDB } from "@/server/db/mongoose";
 const aiBuilderRequestSchema = z.object({
   mode: z.enum(["generate", "edit"]).default("generate"),
   prompt: z.string().trim().min(5).max(1500),
-  currentLayoutTree: layoutTreeSchema.optional(),
+  currentLayoutTree: z
+    .preprocess(
+      (val) => (val && typeof val === "object" ? migrateAndValidateLayoutTree(val) : val),
+      layoutTreeSchema
+    )
+    .optional(),
 });
 
 export async function POST(request: Request) {

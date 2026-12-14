@@ -3,6 +3,8 @@ import { connectDB } from "@/server/db/mongoose";
 import { Business, Course, Membership, Service, Website, WebsitePage } from "@/server/models";
 import { AppError } from "@/server/security/http";
 import type { LayoutTree } from "@/lib/constants/elementor-tree";
+import { sanitizeCustomPageHtml } from "@/lib/website-html";
+import { assertPlanLimit, getBusinessEntitlements } from "./entitlement.service";
 import { recordAuditLog } from "./audit.service";
 
 /** Converts Mongoose `.lean()` subdocuments (including nested BSON ObjectIds) into plain JSON-safe objects for Next.js RSC props. */
@@ -10,12 +12,46 @@ function toPlainJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+async function sanitizeHtmlWidgetsInLayoutTree(
+  businessId: string,
+  layoutTree: Record<string, unknown>
+): Promise<LayoutTree> {
+  const nodesRaw =
+    layoutTree.nodes && typeof layoutTree.nodes === "object"
+      ? (layoutTree.nodes as Record<string, Record<string, unknown>>)
+      : null;
+  if (!nodesRaw) return layoutTree as unknown as LayoutTree;
+
+  let containsHtmlWidget = false;
+  for (const node of Object.values(nodesRaw)) {
+    if (node?.kind === "widget" && node?.widgetType === "html") {
+      containsHtmlWidget = true;
+      break;
+    }
+  }
+
+  if (containsHtmlWidget) {
+    await assertPlanLimit(businessId, "custom_html");
+    for (const node of Object.values(nodesRaw)) {
+      if (node?.kind === "widget" && node?.widgetType === "html" && node.settings && typeof node.settings === "object") {
+        const settings = node.settings as Record<string, unknown>;
+        if (typeof settings.body === "string") {
+          settings.body = sanitizeCustomPageHtml(settings.body);
+        }
+      }
+    }
+  }
+
+  return layoutTree as unknown as LayoutTree;
+}
+
 export async function getWorkspaceWebsite(businessId: string) {
   await connectDB();
   const bId = new Types.ObjectId(businessId);
-  const [website, business] = await Promise.all([
+  const [website, business, ent] = await Promise.all([
     Website.findOne({ businessId: bId }).lean(),
     Business.findById(bId).select("name slug industry").lean(),
+    getBusinessEntitlements(businessId),
   ]);
 
   if (!website) {
@@ -25,6 +61,11 @@ export async function getWorkspaceWebsite(businessId: string) {
   return {
     website: { ...website, id: website._id.toString() },
     business,
+    entitlements: {
+      planId: ent.planId,
+      customHtmlEnabled: ent.entitlements.customHtmlEnabled,
+      aiEnabled: ent.entitlements.aiEnabled,
+    },
   };
 }
 
@@ -84,7 +125,10 @@ export async function updateWorkspaceWebsite(
       website.markModified("sections.footer");
     }
     if (sec.layoutTree && typeof sec.layoutTree === "object") {
-      website.sections.layoutTree = sec.layoutTree as LayoutTree;
+      website.sections.layoutTree = await sanitizeHtmlWidgetsInLayoutTree(
+        businessId,
+        sec.layoutTree as Record<string, unknown>
+      );
       website.markModified("sections.layoutTree");
     }
     if (Array.isArray(sec.customBlocks)) {
@@ -353,6 +397,8 @@ export async function createWebsitePage(
     title: string;
     slug: string;
     isPublished?: boolean;
+    pageMode?: "BLOCKS" | "CUSTOM_HTML";
+    customHtml?: string;
     blocks?: Array<{ id: string; type: string; heading?: string; body?: string; data?: Record<string, unknown> }>;
   }
 ) {
@@ -361,6 +407,22 @@ export async function createWebsitePage(
   const website = await Website.findOne({ businessId: bId }).select("_id").lean();
   if (!website) {
     throw new AppError("NOT_FOUND", "Website not found.", 404);
+  }
+
+  const pageMode = data.pageMode === "CUSTOM_HTML" ? "CUSTOM_HTML" : "BLOCKS";
+  let sanitizedCustomHtml: string | undefined;
+  if (pageMode === "CUSTOM_HTML" || typeof data.customHtml === "string") {
+    await assertPlanLimit(businessId, "custom_html");
+    sanitizedCustomHtml = sanitizeCustomPageHtml(data.customHtml ?? "");
+  }
+
+  for (const blk of data.blocks ?? []) {
+    if (blk.data?.layoutTree && typeof blk.data.layoutTree === "object") {
+      blk.data.layoutTree = await sanitizeHtmlWidgetsInLayoutTree(
+        businessId,
+        blk.data.layoutTree as Record<string, unknown>
+      );
+    }
   }
 
   const cleanSlug = data.slug.trim().toLowerCase();
@@ -375,6 +437,8 @@ export async function createWebsitePage(
     title: data.title.trim(),
     slug: cleanSlug,
     isPublished: data.isPublished ?? true,
+    pageMode,
+    ...(sanitizedCustomHtml !== undefined ? { customHtml: sanitizedCustomHtml } : {}),
     blocks: (data.blocks ?? []).map((b) => ({
       type: b.type,
       heading: b.heading,
@@ -402,6 +466,8 @@ export async function updateWebsitePage(
     title?: string;
     slug?: string;
     isPublished?: boolean;
+    pageMode?: "BLOCKS" | "CUSTOM_HTML";
+    customHtml?: string;
     blocks?: Array<{ id: string; type: string; heading?: string; body?: string; data?: Record<string, unknown> }>;
   }
 ) {
@@ -433,7 +499,24 @@ export async function updateWebsitePage(
 
   if (typeof updates.title === "string") page.title = updates.title.trim();
   if (typeof updates.isPublished === "boolean") page.isPublished = updates.isPublished;
+  if (updates.pageMode === "CUSTOM_HTML" || typeof updates.customHtml === "string") {
+    await assertPlanLimit(businessId, "custom_html");
+  }
+  if (updates.pageMode) {
+    page.pageMode = updates.pageMode;
+  }
+  if (typeof updates.customHtml === "string") {
+    page.customHtml = sanitizeCustomPageHtml(updates.customHtml);
+  }
   if (Array.isArray(updates.blocks)) {
+    for (const blk of updates.blocks) {
+      if (blk.data?.layoutTree && typeof blk.data.layoutTree === "object") {
+        blk.data.layoutTree = await sanitizeHtmlWidgetsInLayoutTree(
+          businessId,
+          blk.data.layoutTree as Record<string, unknown>
+        );
+      }
+    }
     page.blocks = updates.blocks.map((b) => ({
       type: b.type,
       heading: b.heading,
@@ -505,6 +588,8 @@ export async function getPublicCustomPageBySlug(
       title: page.title,
       slug: page.slug,
       isPublished: page.isPublished,
+      pageMode: page.pageMode ?? "BLOCKS",
+      customHtml: page.customHtml ?? "",
       blocks: (page.blocks ?? []).map((b, idx) => ({
         id:
           (b.data && typeof b.data.blockId === "string" && b.data.blockId) ||

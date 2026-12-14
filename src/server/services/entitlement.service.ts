@@ -5,6 +5,7 @@ import {
   AiUsage,
   Booking,
   Business,
+  Course,
   Customer,
   Invoice,
   MediaAsset,
@@ -23,12 +24,19 @@ export interface ResolvedEntitlements {
 export async function getBusinessEntitlements(businessId: string): Promise<ResolvedEntitlements> {
   await connectDB();
   const sub = await Subscription.findOne({ businessId: new Types.ObjectId(businessId) })
-    .select("planId status customLimits")
+    .select("planId status customLimits gracePeriodEndsAt currentPeriodEnd")
     .lean();
 
-  // If subscription is cancelled/past_due beyond grace, fall back to FREE entitlements
+  const now = new Date();
+  const inGracePeriod =
+    sub?.status === "PAST_DUE" &&
+    Boolean(sub.gracePeriodEndsAt && new Date(sub.gracePeriodEndsAt) > now);
+
+  // Active, trialing, or within grace period retain plan entitlements; halted/cancelled/expired fall back to FREE
   const activePlanId: PlanId =
-    sub && (sub.status === "ACTIVE" || sub.status === "TRIALING") ? sub.planId : "FREE";
+    sub && (sub.status === "ACTIVE" || sub.status === "TRIALING" || inGracePeriod)
+      ? sub.planId
+      : "FREE";
 
   const base = getPlanDefinition(activePlanId);
   const merged: PlanEntitlements = {
@@ -47,9 +55,11 @@ export type LimitedResource =
   | "customers"
   | "bookings"
   | "invoices"
+  | "courses"
   | "team"
   | "websites"
   | "media"
+  | "custom_html"
   | "ai";
 
 export async function assertPlanLimit(
@@ -92,6 +102,17 @@ export async function assertPlanLimit(
     }
   }
 
+  if (resource === "courses" && entitlements.maxCourses !== null) {
+    const count = await Course.countDocuments({ businessId: bId });
+    if (count >= entitlements.maxCourses) {
+      throw new AppError(
+        "PLAN_LIMIT_REACHED",
+        `Your ${planId} plan allows up to ${entitlements.maxCourses} courses. Upgrade to ${planId === "FREE" ? "Starter (up to 50 courses) or Growth (unlimited)" : "Growth (unlimited courses)"} to add more.`,
+        403
+      );
+    }
+  }
+
   if (resource === "team" && entitlements.maxTeamMembers !== null) {
     const count = await Membership.countDocuments({
       businessId: bId,
@@ -126,6 +147,14 @@ export async function assertPlanLimit(
         403
       );
     }
+  }
+
+  if (resource === "custom_html" && !entitlements.customHtmlEnabled) {
+    throw new AppError(
+      "PLAN_FEATURE_LOCKED",
+      "Custom HTML pages & HTML import/export are available from the Starter plan and above. Upgrade your plan to unlock.",
+      403
+    );
   }
 
   if (resource === "ai") {
@@ -191,11 +220,12 @@ export async function getWorkspaceUsageSnapshot(businessId: string) {
   const bId = new Types.ObjectId(businessId);
   const monthKey = new Date().toISOString().slice(0, 7);
 
-  const [customers, bookings, invoices, teamMembers, websites, mediaAssets, aiRequestsThisMonth] =
+  const [customers, bookings, invoices, courses, teamMembers, websites, mediaAssets, aiRequestsThisMonth] =
     await Promise.all([
       Customer.countDocuments({ businessId: bId }),
       Booking.countDocuments({ businessId: bId }),
       Invoice.countDocuments({ businessId: bId }),
+      Course.countDocuments({ businessId: bId }),
       Membership.countDocuments({ businessId: bId, invitationStatus: "ACTIVE" }),
       Website.countDocuments({ businessId: bId }),
       MediaAsset.countDocuments({ businessId: bId }),
@@ -206,6 +236,7 @@ export async function getWorkspaceUsageSnapshot(businessId: string) {
     customers,
     bookings,
     invoices,
+    courses,
     teamMembers,
     websites,
     mediaAssets,

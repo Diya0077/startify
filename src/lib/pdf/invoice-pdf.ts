@@ -93,12 +93,29 @@ async function loadImageDataUrl(src?: string): Promise<string | null> {
       };
       img.src = src;
     });
+    const w = img.naturalWidth || 128;
+    const h = img.naturalHeight || 128;
     const canvas = document.createElement("canvas");
-    canvas.width = img.naturalWidth || 128;
-    canvas.height = img.naturalHeight || 128;
+    canvas.width = w;
+    canvas.height = h;
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    ctx.drawImage(img, 0, 0);
+
+    // Clip to a crisp rounded-xl silhouette so logo corners match Startify's rounded PDF frame
+    const r = Math.max(8, Math.round(Math.min(w, h) * 0.22));
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(0, 0, w, h, r);
+    } else {
+      ctx.moveTo(r, 0);
+      ctx.arcTo(w, 0, w, h, r);
+      ctx.arcTo(w, h, 0, h, r);
+      ctx.arcTo(0, h, 0, 0, r);
+      ctx.arcTo(0, 0, w, 0, r);
+    }
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(img, 0, 0, w, h);
     return canvas.toDataURL("image/png");
   } catch {
     return null;

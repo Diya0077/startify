@@ -1,6 +1,17 @@
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db/mongoose";
-import { Booking, Customer, Invoice, Lead, LeadActivity, Payment, Service } from "@/server/models";
+import {
+  Booking,
+  Course,
+  CourseEnrollment,
+  Customer,
+  Invoice,
+  Lead,
+  LeadActivity,
+  MarketplacePayment,
+  Payment,
+  Service,
+} from "@/server/models";
 
 export type AnalyticsRange = "today" | "7d" | "30d" | "90d" | "custom";
 
@@ -48,12 +59,21 @@ export async function getDashboardOverview(businessId: string) {
     totalLeads,
     totalBookings,
     todaysBookings,
+    totalEnrollments,
+    publishedCoursesCount,
+    activeServicesCount,
     revenueAgg,
+    courseRevenueAgg,
     pendingInvoicesAgg,
     recentActivities,
     topServicesAgg,
+    topCoursesAgg,
     dailyPaymentsAgg,
+    dailyCoursePaymentsAgg,
     dailyBookingsAgg,
+    dailyEnrollmentsAgg,
+    dailyLeadsAgg,
+    leadFunnelAgg,
   ] = await Promise.all([
     Customer.countDocuments({ businessId: bId }),
     Customer.countDocuments({ businessId: bId, createdAt: { $gte: thirtyDaysAgo } }),
@@ -64,9 +84,25 @@ export async function getDashboardOverview(businessId: string) {
       startTime: { $gte: todayStart, $lte: todayEnd },
       status: { $in: ["PENDING", "CONFIRMED", "COMPLETED"] },
     }),
+    CourseEnrollment.countDocuments({
+      businessId: bId,
+      status: { $in: ["ACTIVE", "COMPLETED"] },
+    }),
+    Course.countDocuments({ businessId: bId, status: "PUBLISHED" }),
+    Service.countDocuments({ businessId: bId, isAvailable: true }),
     Payment.aggregate<{ totalMinor: number }>([
       { $match: { businessId: bId, flow: "BUSINESS_CUSTOMER", status: "CAPTURED" } },
       { $group: { _id: null, totalMinor: { $sum: "$amountMinor" } } },
+    ]),
+    MarketplacePayment.aggregate<{ totalGrossMinor: number; totalCreatorMinor: number }>([
+      { $match: { businessId: bId, status: "CAPTURED" } },
+      {
+        $group: {
+          _id: null,
+          totalGrossMinor: { $sum: "$grossAmountMinor" },
+          totalCreatorMinor: { $sum: "$creatorShareMinor" },
+        },
+      },
     ]),
     Invoice.aggregate<{ pendingMinor: number; count: number }>([
       {
@@ -95,6 +131,12 @@ export async function getDashboardOverview(businessId: string) {
       { $sort: { bookingsCount: -1 } },
       { $limit: 5 },
     ]),
+    CourseEnrollment.aggregate<{ _id: Types.ObjectId; enrollmentsCount: number }>([
+      { $match: { businessId: bId, status: { $in: ["ACTIVE", "COMPLETED"] } } },
+      { $group: { _id: "$courseId", enrollmentsCount: { $sum: 1 } } },
+      { $sort: { enrollmentsCount: -1 } },
+      { $limit: 5 },
+    ]),
     Payment.aggregate<{ _id: string; amountMinor: number }>([
       {
         $match: {
@@ -108,6 +150,21 @@ export async function getDashboardOverview(businessId: string) {
         $group: {
           _id: { $dateToString: { format: "%Y-%m-%d", date: "$paidAt" } },
           amountMinor: { $sum: "$amountMinor" },
+        },
+      },
+    ]),
+    MarketplacePayment.aggregate<{ _id: string; creatorMinor: number }>([
+      {
+        $match: {
+          businessId: bId,
+          status: "CAPTURED",
+          capturedAt: { $gte: fourteenDaysAgo, $lte: todayEnd },
+        },
+      },
+      {
+        $group: {
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$capturedAt" } },
+          creatorMinor: { $sum: "$creatorShareMinor" },
         },
       },
     ]),
@@ -126,11 +183,59 @@ export async function getDashboardOverview(businessId: string) {
         },
       },
     ]),
+    CourseEnrollment.aggregate<{ _id: string; count: number }>([
+      {
+        $match: {
+          businessId: bId,
+          status: { $in: ["ACTIVE", "COMPLETED"] },
+          createdAt: { $gte: fourteenDaysAgo, $lte: todayEnd },
+        },
+      },
+      {
+        $group: {
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+    Lead.aggregate<{ _id: string; count: number }>([
+      {
+        $match: {
+          businessId: bId,
+          createdAt: { $gte: fourteenDaysAgo, $lte: todayEnd },
+        },
+      },
+      {
+        $group: {
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+    Lead.aggregate<{ _id: string; count: number }>([
+      { $match: { businessId: bId } },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
   ]);
 
-  const payMap = new Map(dailyPaymentsAgg.map((d) => [d._id, Math.round(d.amountMinor / 100)]));
+  const payMap = new Map<string, number>();
+  for (const d of dailyPaymentsAgg) {
+    payMap.set(d._id, (payMap.get(d._id) ?? 0) + Math.round(d.amountMinor / 100));
+  }
+  for (const d of dailyCoursePaymentsAgg) {
+    payMap.set(d._id, (payMap.get(d._id) ?? 0) + Math.round(d.creatorMinor / 100));
+  }
   const bookMap = new Map(dailyBookingsAgg.map((d) => [d._id, d.count]));
-  const revenueTrend: Array<{ date: string; label: string; revenue: number; bookings: number }> = [];
+  const enrollMap = new Map(dailyEnrollmentsAgg.map((d) => [d._id, d.count]));
+  const leadMap = new Map(dailyLeadsAgg.map((d) => [d._id, d.count]));
+  const revenueTrend: Array<{
+    date: string;
+    label: string;
+    revenue: number;
+    bookings: number;
+    enrollments: number;
+    leads: number;
+  }> = [];
   for (let i = 0; i < 14; i++) {
     const dt = new Date(fourteenDaysAgo.getTime() + i * 24 * 60 * 60 * 1000);
     const key = dt.toISOString().slice(0, 10);
@@ -140,17 +245,46 @@ export async function getDashboardOverview(businessId: string) {
       label,
       revenue: payMap.get(key) ?? 0,
       bookings: bookMap.get(key) ?? 0,
+      enrollments: enrollMap.get(key) ?? 0,
+      leads: leadMap.get(key) ?? 0,
     });
   }
 
   const serviceIds = topServicesAgg.map((s) => s._id);
-  const serviceDocs =
+  const courseIds = topCoursesAgg.map((c) => c._id);
+  const [serviceDocs, courseDocs] = await Promise.all([
     serviceIds.length > 0
-      ? await Service.find({ _id: { $in: serviceIds }, businessId: bId })
+      ? Service.find({ _id: { $in: serviceIds }, businessId: bId })
           .select("name category priceMinor")
           .lean()
-      : [];
+      : Promise.resolve([]),
+    courseIds.length > 0
+      ? Course.find({ _id: { $in: courseIds }, businessId: bId })
+          .select("title category priceMinor discountedPriceMinor")
+          .lean()
+      : Promise.resolve([]),
+  ]);
   const serviceMap = new Map(serviceDocs.map((s) => [s._id.toString(), s]));
+  const courseMap = new Map(courseDocs.map((c) => [c._id.toString(), c]));
+
+  const directRevenueMinor = revenueAgg[0]?.totalMinor ?? 0;
+  const courseCreatorRevenueMinor = courseRevenueAgg[0]?.totalCreatorMinor ?? 0;
+  const courseGrossMinor = courseRevenueAgg[0]?.totalGrossMinor ?? 0;
+  const pendingInvoicesMinor = pendingInvoicesAgg[0]?.pendingMinor ?? 0;
+
+  const LEAD_STAGE_META: Array<{ status: string; label: string }> = [
+    { status: "NEW", label: "New" },
+    { status: "CONTACTED", label: "Contacted" },
+    { status: "QUALIFIED", label: "Qualified" },
+    { status: "CONVERTED", label: "Converted" },
+    { status: "LOST", label: "Lost" },
+  ];
+  const leadStageCountMap = new Map(leadFunnelAgg.map((l) => [l._id, l.count]));
+  const leadFunnel = LEAD_STAGE_META.map((st) => ({
+    status: st.status,
+    label: st.label,
+    count: leadStageCountMap.get(st.status) ?? 0,
+  }));
 
   return {
     kpis: {
@@ -159,8 +293,14 @@ export async function getDashboardOverview(businessId: string) {
       totalLeads,
       totalBookings,
       todaysBookings,
-      revenueMinor: revenueAgg[0]?.totalMinor ?? 0,
-      pendingPaymentsMinor: pendingInvoicesAgg[0]?.pendingMinor ?? 0,
+      totalEnrollments,
+      publishedCoursesCount,
+      activeServicesCount,
+      directRevenueMinor,
+      courseCreatorRevenueMinor,
+      courseGrossMinor,
+      revenueMinor: directRevenueMinor + courseCreatorRevenueMinor,
+      pendingPaymentsMinor: pendingInvoicesMinor,
       pendingInvoicesCount: pendingInvoicesAgg[0]?.count ?? 0,
     },
     recentActivities: recentActivities.map((a) => ({
@@ -180,6 +320,19 @@ export async function getDashboardOverview(businessId: string) {
         revenueMinor: item.revenueMinor,
       };
     }),
+    topCourses: topCoursesAgg.map((item) => {
+      const crs = courseMap.get(item._id.toString());
+      const unitMinor =
+        typeof crs?.discountedPriceMinor === "number" ? crs.discountedPriceMinor : (crs?.priceMinor ?? 0);
+      return {
+        courseId: item._id.toString(),
+        title: crs?.title ?? "Course",
+        category: crs?.category ?? "Course",
+        enrollmentsCount: item.enrollmentsCount,
+        estimatedValueMinor: unitMinor * item.enrollmentsCount,
+      };
+    }),
+    leadFunnel,
     revenueTrend,
   };
 }

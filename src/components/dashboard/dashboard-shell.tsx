@@ -302,7 +302,7 @@ export function DashboardShell({
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 space-y-1 overflow-y-auto pr-0.5">
+        <nav className="invisible-scroll flex-1 space-y-1 overflow-y-auto pr-0.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active =
@@ -412,7 +412,7 @@ export function DashboardShell({
       </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-15 items-center justify-between gap-3 border-b border-border/70 bg-background/90 px-4 backdrop-blur-xl sm:px-6 print:hidden">
+        <header className="sticky top-0 z-30 flex h-16 min-h-16 shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background/90 px-4 backdrop-blur-xl sm:px-6 print:hidden">
           <div className="flex items-center gap-3">
             {/* Mobile Hamburger Drawer Trigger (< lg) */}
             <Button

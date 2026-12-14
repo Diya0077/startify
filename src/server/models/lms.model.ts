@@ -1,5 +1,84 @@
 import { Schema, model, models, type Document, type Model, type Types } from "mongoose";
 
+export const VIDEO_PROVIDERS = [
+  "YOUTUBE",
+  "VIMEO",
+  "GOOGLE_DRIVE",
+  "DROPBOX",
+  "IMAGEKIT",
+  "MP4",
+  "NONE",
+] as const;
+export type VideoProvider = (typeof VIDEO_PROVIDERS)[number];
+
+export const EXTERNAL_VIDEO_INTEGRATION_PROVIDERS = [
+  "YOUTUBE",
+  "VIMEO",
+  "GOOGLE_DRIVE",
+  "DROPBOX",
+  "IMAGEKIT",
+] as const;
+export type ExternalVideoIntegrationProvider =
+  (typeof EXTERNAL_VIDEO_INTEGRATION_PROVIDERS)[number];
+
+export interface ICreatorVideoIntegration extends Document {
+  _id: Types.ObjectId;
+  businessId: Types.ObjectId;
+  provider: ExternalVideoIntegrationProvider;
+  status: "CONNECTED" | "DISCONNECTED" | "ERROR";
+  accountLabel?: string;
+  externalAccountId?: string;
+  publicConfig?: {
+    urlEndpoint?: string;
+    publicKey?: string;
+    domainRestriction?: string;
+    userUri?: string;
+  };
+  accessTokenEncrypted?: string;
+  refreshTokenEncrypted?: string;
+  privateKeyEncrypted?: string;
+  tokenExpiresAt?: Date;
+  scopes?: string[];
+  lastError?: string;
+  lastVerifiedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const CreatorVideoIntegrationSchema = new Schema<ICreatorVideoIntegration>(
+  {
+    businessId: { type: Schema.Types.ObjectId, ref: "Business", required: true, index: true },
+    provider: {
+      type: String,
+      enum: EXTERNAL_VIDEO_INTEGRATION_PROVIDERS,
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ["CONNECTED", "DISCONNECTED", "ERROR"],
+      default: "CONNECTED",
+    },
+    accountLabel: { type: String, trim: true, maxlength: 160 },
+    externalAccountId: { type: String, trim: true, maxlength: 200 },
+    publicConfig: {
+      urlEndpoint: { type: String, trim: true, maxlength: 500 },
+      publicKey: { type: String, trim: true, maxlength: 200 },
+      domainRestriction: { type: String, trim: true, maxlength: 200 },
+      userUri: { type: String, trim: true, maxlength: 200 },
+    },
+    accessTokenEncrypted: { type: String, select: false },
+    refreshTokenEncrypted: { type: String, select: false },
+    privateKeyEncrypted: { type: String, select: false },
+    tokenExpiresAt: { type: Date },
+    scopes: { type: [String], default: [] },
+    lastError: { type: String, maxlength: 500 },
+    lastVerifiedAt: { type: Date },
+  },
+  { timestamps: true }
+);
+
+CreatorVideoIntegrationSchema.index({ businessId: 1, provider: 1 }, { unique: true });
+
 export interface ILearnerProfile extends Document {
   _id: Types.ObjectId;
   userId: Types.ObjectId;
@@ -29,7 +108,7 @@ export interface ICourse extends Document {
   description: string;
   thumbnailUrl?: string;
   previewVideoUrl?: string;
-  previewVideoProvider?: "YOUTUBE" | "VIMEO" | "MP4" | "NONE";
+  previewVideoProvider?: VideoProvider;
   instructorName: string;
   instructorBio?: string;
   priceMinor: number;
@@ -39,6 +118,10 @@ export interface ICourse extends Document {
   level: "Beginner" | "Intermediate" | "Advanced";
   category: string;
   status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+  importSource?: "MANUAL" | "YOUTUBE_PLAYLIST";
+  importExternalId?: string;
+  importProvider?: VideoProvider;
+  importedAt?: Date;
   totalLessons: number;
   totalDurationMinutes: number;
   createdAt: Date;
@@ -54,7 +137,7 @@ const CourseSchema = new Schema<ICourse>(
     description: { type: String, required: true, trim: true, maxlength: 5000 },
     thumbnailUrl: { type: String, trim: true, maxlength: 1000 },
     previewVideoUrl: { type: String, trim: true, maxlength: 1000 },
-    previewVideoProvider: { type: String, enum: ["YOUTUBE", "VIMEO", "MP4", "NONE"], default: "NONE" },
+    previewVideoProvider: { type: String, enum: VIDEO_PROVIDERS, default: "NONE" },
     instructorName: { type: String, required: true, trim: true, maxlength: 120 },
     instructorBio: { type: String, trim: true, maxlength: 600 },
     priceMinor: { type: Number, required: true, min: 0, default: 0 },
@@ -64,6 +147,10 @@ const CourseSchema = new Schema<ICourse>(
     level: { type: String, enum: ["Beginner", "Intermediate", "Advanced"], default: "Beginner" },
     category: { type: String, default: "General", trim: true, maxlength: 80 },
     status: { type: String, enum: ["DRAFT", "PUBLISHED", "ARCHIVED"], default: "DRAFT", index: true },
+    importSource: { type: String, enum: ["MANUAL", "YOUTUBE_PLAYLIST"], default: "MANUAL" },
+    importExternalId: { type: String, trim: true, maxlength: 200 },
+    importProvider: { type: String, enum: VIDEO_PROVIDERS },
+    importedAt: { type: Date },
     totalLessons: { type: Number, default: 0 },
     totalDurationMinutes: { type: Number, default: 0 },
   },
@@ -72,6 +159,13 @@ const CourseSchema = new Schema<ICourse>(
 
 CourseSchema.index({ businessId: 1, slug: 1 }, { unique: true });
 CourseSchema.index({ businessId: 1, status: 1, createdAt: -1 });
+CourseSchema.index(
+  { businessId: 1, importSource: 1, importExternalId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { importExternalId: { $type: "string" } },
+  }
+);
 
 export interface ICourseSection extends Document {
   _id: Types.ObjectId;
@@ -119,8 +213,16 @@ export interface ICourseLesson extends Document {
   order: number;
   durationMinutes: number;
   isFreePreview: boolean;
+  isVisible: boolean;
   videoUrl?: string;
-  videoProvider: "YOUTUBE" | "VIMEO" | "MP4" | "NONE";
+  videoProvider: VideoProvider;
+  videoResourceId?: string;
+  videoPrivacyHash?: string;
+  videoEmbedUrl?: string;
+  videoThumbnailUrl?: string;
+  videoAvailabilityStatus?: "AVAILABLE" | "UNAVAILABLE" | "DELETED" | "PRIVATE" | "RESTRICTED" | "UNKNOWN";
+  videoMetadata?: Record<string, unknown>;
+  importExternalId?: string;
   resources: ILessonResource[];
   quizQuestions: ILessonQuizQuestion[];
   createdAt: Date;
@@ -137,8 +239,20 @@ const CourseLessonSchema = new Schema<ICourseLesson>(
     order: { type: Number, required: true, default: 0 },
     durationMinutes: { type: Number, default: 10, min: 0 },
     isFreePreview: { type: Boolean, default: false },
+    isVisible: { type: Boolean, default: true },
     videoUrl: { type: String, trim: true, maxlength: 1000 },
-    videoProvider: { type: String, enum: ["YOUTUBE", "VIMEO", "MP4", "NONE"], default: "NONE" },
+    videoProvider: { type: String, enum: VIDEO_PROVIDERS, default: "NONE" },
+    videoResourceId: { type: String, trim: true, maxlength: 240 },
+    videoPrivacyHash: { type: String, trim: true, maxlength: 120 },
+    videoEmbedUrl: { type: String, trim: true, maxlength: 1000 },
+    videoThumbnailUrl: { type: String, trim: true, maxlength: 1000 },
+    videoAvailabilityStatus: {
+      type: String,
+      enum: ["AVAILABLE", "UNAVAILABLE", "DELETED", "PRIVATE", "RESTRICTED", "UNKNOWN"],
+      default: "UNKNOWN",
+    },
+    videoMetadata: { type: Schema.Types.Mixed },
+    importExternalId: { type: String, trim: true, maxlength: 200 },
     resources: {
       type: [
         {
@@ -302,6 +416,10 @@ const CourseCertificateSchema = new Schema<ICourseCertificate>(
   },
   { timestamps: true }
 );
+
+export const CreatorVideoIntegration: Model<ICreatorVideoIntegration> =
+  models.CreatorVideoIntegration ||
+  model<ICreatorVideoIntegration>("CreatorVideoIntegration", CreatorVideoIntegrationSchema);
 
 export const LearnerProfile: Model<ILearnerProfile> =
   models.LearnerProfile || model<ILearnerProfile>("LearnerProfile", LearnerProfileSchema);

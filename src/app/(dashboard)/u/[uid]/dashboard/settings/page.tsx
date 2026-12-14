@@ -3,10 +3,30 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
-import { Check, CreditCard, Eye, EyeOff, Loader2, Save, ShieldCheck, Sparkles, UserCircle2 } from "lucide-react";
+import {
+  Check,
+  CreditCard,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  Loader2,
+  Printer,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  UserCircle2,
+  X,
+} from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { PLAN_IDS, PLANS, type BillingInterval, type PlanId } from "@/lib/constants/plans";
 import { formatMoney } from "@/lib/money";
+import {
+  downloadInvoicePdf,
+  generateInvoicePdfBlobUrl,
+  type PdfInvoiceInput,
+} from "@/lib/pdf/invoice-pdf";
+import { PaymentsPayoutsPanel } from "@/components/finance/payments-payouts-panel";
 import { MediaUploader } from "@/components/media/media-uploader";
 import { CustomDomainsPanel } from "@/components/website-builder/custom-domains-panel";
 import {
@@ -20,9 +40,11 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -65,8 +87,24 @@ interface SubscriptionData {
     billingInterval: BillingInterval;
     status: string;
     currentPeriodEnd?: string;
+    nextBillingAt?: string;
+    gracePeriodEndsAt?: string;
+    failedPaymentCount?: number;
+    lastFailureReason?: string;
     cancelAtPeriodEnd?: boolean;
   };
+  transactions?: Array<{
+    id: string;
+    planId: PlanId;
+    billingInterval: BillingInterval;
+    type: string;
+    status: string;
+    amountMinor: number;
+    currency: string;
+    invoiceNumber: string;
+    paidAt?: string;
+    createdAt: string;
+  }>;
   usage: {
     customers: number;
     bookings: number;
@@ -86,7 +124,17 @@ declare global {
 function SettingsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const initialTab = searchParams.get("tab") === "billing" ? "billing" : "business";
+  const tabParam = searchParams.get("tab");
+  const initialTab =
+    tabParam === "billing"
+      ? "billing"
+      : tabParam === "payouts"
+        ? "payouts"
+        : tabParam === "domains"
+          ? "domains"
+          : tabParam === "security" || tabParam === "account"
+            ? "security"
+            : "business";
 
   const [business, setBusiness] = useState<BusinessSettingsDoc | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
@@ -118,6 +166,9 @@ function SettingsContent() {
   }, []);
 
   const [cancelSubOpen, setCancelSubOpen] = useState(false);
+  const [previewSubInvoice, setPreviewSubInvoice] = useState<PdfInvoiceInput | null>(null);
+  const [subPdfBlobUrl, setSubPdfBlobUrl] = useState<string | null>(null);
+  const [subPdfGenerating, setSubPdfGenerating] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -289,6 +340,58 @@ function SettingsContent() {
     }
   }
 
+  async function handleDowngradeToFree() {
+    setSaving(true);
+    try {
+      await apiFetch("/api/subscriptions/plan", {
+        method: "POST",
+        body: JSON.stringify({ targetPlanId: "FREE", billingInterval: interval }),
+      });
+      toast.success("Downgrade to Free scheduled at period end");
+      await loadSettings();
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "Downgrade failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDownloadSubscriptionInvoice(transactionId: string) {
+    try {
+      const res = await apiFetch<{ invoice: PdfInvoiceInput }>(
+        `/api/subscriptions/invoices/${transactionId}`
+      );
+      await downloadInvoicePdf(res.invoice, {
+        primaryColor: "#2563eb",
+        businessLogoUrl: "/logo.png",
+      });
+      toast.success("Startify subscription invoice downloaded");
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "Failed to download invoice");
+    }
+  }
+
+  async function handlePreviewSubscriptionInvoice(transactionId: string) {
+    setSubPdfBlobUrl(null);
+    setSubPdfGenerating(true);
+    try {
+      const res = await apiFetch<{ invoice: PdfInvoiceInput }>(
+        `/api/subscriptions/invoices/${transactionId}`
+      );
+      setPreviewSubInvoice(res.invoice);
+      const url = await generateInvoicePdfBlobUrl(res.invoice, {
+        primaryColor: "#2563eb",
+        businessLogoUrl: "/logo.png",
+      });
+      setSubPdfBlobUrl(url);
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "Failed to load subscription invoice");
+      setPreviewSubInvoice(null);
+    } finally {
+      setSubPdfGenerating(false);
+    }
+  }
+
   if (loading || !business || !subData || !profile) {
     return <Skeleton className="h-96 w-full" />;
   }
@@ -307,11 +410,16 @@ function SettingsContent() {
           <TabsTrigger value="business">Business Profile & Logo</TabsTrigger>
           <TabsTrigger value="domains">Custom Domains</TabsTrigger>
           <TabsTrigger value="billing">Subscription & Usage</TabsTrigger>
+          <TabsTrigger value="payouts">Payments & Payouts</TabsTrigger>
           <TabsTrigger value="security">Profile, Avatar & Security</TabsTrigger>
         </TabsList>
 
         <TabsContent value="domains" className="mt-4">
           <CustomDomainsPanel />
+        </TabsContent>
+
+        <TabsContent value="payouts" className="mt-4">
+          <PaymentsPayoutsPanel defaultEmail={business.email || profile.email} defaultName={business.name} />
         </TabsContent>
 
         <TabsContent value="business" className="mt-4">
@@ -565,9 +673,25 @@ function SettingsContent() {
                       >
                         Current Plan
                       </Button>
-                    ) : pid === "FREE" || pid === "ENTERPRISE" ? (
+                    ) : pid === "FREE" ? (
+                      subData.subscription.planId !== "FREE" && !subData.subscription.cancelAtPeriodEnd ? (
+                        <Button
+                          className="w-full rounded-full"
+                          size="lg"
+                          variant="outline"
+                          disabled={saving}
+                          onClick={() => void handleDowngradeToFree()}
+                        >
+                          Downgrade to Free
+                        </Button>
+                      ) : (
+                        <Button className="w-full rounded-full" size="lg" variant="outline" disabled>
+                          Base Tier
+                        </Button>
+                      )
+                    ) : pid === "ENTERPRISE" ? (
                       <Button className="w-full rounded-full" size="lg" variant="outline" disabled>
-                        {pid === "ENTERPRISE" ? "Contact Sales" : "Base Tier"}
+                        Contact Sales
                       </Button>
                     ) : (
                       <Button
@@ -588,6 +712,80 @@ function SettingsContent() {
               );
             })}
           </div>
+
+          {subData.subscription.status === "PAST_DUE" && subData.subscription.gracePeriodEndsAt && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-800 dark:text-amber-200">
+              <strong>Payment Past Due — Grace Period Active:</strong>{" "}
+              {subData.subscription.lastFailureReason || "Your last renewal payment failed."}{" "}
+              Update or renew before{" "}
+              <strong>{new Date(subData.subscription.gracePeriodEndsAt).toLocaleDateString()}</strong>{" "}
+              to avoid falling back to the Free tier.
+            </div>
+          )}
+
+          <Card className="border-border/70">
+            <CardHeader>
+              <CardTitle className="text-base">SaaS Subscription Payment History &amp; Invoices</CardTitle>
+              <CardDescription>
+                Download GST-compliant PDF invoices for your Startify workspace subscription payments.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {!subData.transactions || subData.transactions.length === 0 ? (
+                <p className="py-4 text-xs text-muted-foreground">No subscription transactions yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-border text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-4">Date</th>
+                        <th className="py-2 pr-4">Invoice</th>
+                        <th className="py-2 pr-4">Plan</th>
+                        <th className="py-2 pr-4">Status</th>
+                        <th className="py-2 pr-4 text-right">Amount</th>
+                        <th className="py-2 text-right">PDF</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {subData.transactions.map((tx) => (
+                        <tr key={tx.id}>
+                          <td className="py-2.5 pr-4">
+                            {new Date(tx.paidAt || tx.createdAt).toLocaleDateString()}
+                          </td>
+                          <td className="py-2.5 pr-4 font-mono">{tx.invoiceNumber}</td>
+                          <td className="py-2.5 pr-4">
+                            {tx.planId} ({tx.billingInterval})
+                          </td>
+                          <td className="py-2.5 pr-4">{tx.status}</td>
+                          <td className="py-2.5 pr-4 text-right font-semibold">
+                            {formatMoney(tx.amountMinor, tx.currency)}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => void handlePreviewSubscriptionInvoice(tx.id)}
+                              >
+                                <FileText className="mr-1 h-3 w-3" /> View
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => void handleDownloadSubscriptionInvoice(tx.id)}
+                              >
+                                <Download className="mr-1 h-3 w-3" /> PDF
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="security" className="mt-4 grid gap-6 lg:grid-cols-2">
@@ -738,6 +936,91 @@ function SettingsContent() {
         loading={saving}
         onConfirm={confirmCancelSubscription}
       />
+
+      <Dialog
+        open={Boolean(previewSubInvoice)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPreviewSubInvoice(null);
+            setSubPdfBlobUrl(null);
+          }
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[94vh] overflow-hidden border-border/80 bg-muted/40 p-0 sm:max-w-4xl"
+        >
+          {previewSubInvoice && (
+            <div className="flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-background/95 px-5 py-3 backdrop-blur">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-primary" />
+                  <span className="text-sm font-semibold">
+                    {previewSubInvoice.invoiceNumber}.pdf
+                  </span>
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    {previewSubInvoice.status}
+                  </Badge>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      void downloadInvoicePdf(previewSubInvoice, {
+                        primaryColor: "#2563eb",
+                        businessLogoUrl: "/logo.png",
+                      })
+                    }
+                  >
+                    <Download className="mr-1.5 h-3.5 w-3.5" /> Download PDF
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (subPdfBlobUrl) {
+                        window.open(subPdfBlobUrl, "_blank", "noopener,noreferrer");
+                      } else {
+                        window.print();
+                      }
+                    }}
+                  >
+                    <Printer className="mr-1.5 h-3.5 w-3.5" /> Print
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setPreviewSubInvoice(null);
+                      setSubPdfBlobUrl(null);
+                    }}
+                    aria-label="Close invoice preview"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="h-[78vh] w-full bg-slate-900 p-3 sm:p-4">
+                {subPdfGenerating || !subPdfBlobUrl ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-300">
+                    <Loader2 className="h-6 w-6 animate-spin text-blue-400" />
+                    <span className="text-xs">Rendering Startify subscription invoice PDF...</span>
+                  </div>
+                ) : (
+                  <iframe
+                    title={`Startify Invoice ${previewSubInvoice.invoiceNumber} PDF`}
+                    src={subPdfBlobUrl}
+                    className="h-full w-full rounded-xl border border-slate-700 bg-white shadow-2xl"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

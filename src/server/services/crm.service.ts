@@ -1,9 +1,174 @@
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db/mongoose";
-import { Booking, Customer, Invoice, Lead, LeadActivity, type LeadStatus } from "@/server/models";
+import {
+  Booking,
+  CourseEnrollment,
+  CoursePurchase,
+  Customer,
+  Invoice,
+  Lead,
+  LeadActivity,
+  LearnerProfile,
+  User,
+  Website,
+  type LeadStatus,
+} from "@/server/models";
 import { AppError } from "@/server/security/http";
 import { assertPlanLimit } from "./entitlement.service";
 import { recordAuditLog } from "./audit.service";
+
+/**
+ * Ensures an enrolled Startify Learn student is represented as a Customer
+ * in the creator business's CRM & Invoice directory without plan-limit gating.
+ */
+export async function syncLearnerToCustomer(params: {
+  businessId: string;
+  learnerUserId: string;
+  addedSpentMinor?: number;
+  courseTitle?: string;
+}) {
+  await connectDB();
+  if (!Types.ObjectId.isValid(params.businessId) || !Types.ObjectId.isValid(params.learnerUserId)) {
+    return null;
+  }
+
+  const bId = new Types.ObjectId(params.businessId);
+  const uId = new Types.ObjectId(params.learnerUserId);
+
+  const [user, profile] = await Promise.all([
+    User.findById(uId).select("name email").lean(),
+    LearnerProfile.findOne({ userId: uId }).select("phone").lean(),
+  ]);
+
+  if (!user?.email) return null;
+  const cleanEmail = user.email.trim().toLowerCase();
+  const addedSpent =
+    typeof params.addedSpentMinor === "number" && params.addedSpentMinor > 0
+      ? Math.round(params.addedSpentMinor)
+      : 0;
+
+  const setOnInsert: Record<string, unknown> = {
+    businessId: bId,
+    name: user.name?.trim() || cleanEmail,
+    email: cleanEmail,
+    ...(profile?.phone ? { phone: profile.phone } : {}),
+    source: "STARTIFY_LEARN",
+    notes: params.courseTitle
+      ? `Enrolled in course: ${params.courseTitle}`
+      : "Enrolled via Startify Learn",
+    totalBookings: 0,
+    ...(addedSpent === 0 ? { totalSpentMinor: 0 } : {}),
+  };
+
+  const updateDoc: Record<string, unknown> = {
+    $setOnInsert: setOnInsert,
+    $addToSet: {
+      tags: { $each: ["Startify Learn", "Course Student"] },
+    },
+    $set: {
+      lastVisitAt: new Date(),
+    },
+  };
+
+  if (addedSpent > 0) {
+    updateDoc.$inc = { totalSpentMinor: addedSpent };
+  }
+
+  const customer = await Customer.findOneAndUpdate(
+    { businessId: bId, email: cleanEmail },
+    updateDoc,
+    { upsert: true, returnDocument: "after" }
+  ).lean();
+
+  return customer ? { ...customer, id: customer._id.toString() } : null;
+}
+
+/**
+ * Idempotently backfills existing active/completed Startify Learn course students
+ * into the business's Customer directory so they appear in Students and Invoices.
+ */
+export async function syncBusinessLearnersToCustomers(businessId: string) {
+  await connectDB();
+  if (!Types.ObjectId.isValid(businessId)) return;
+  const bId = new Types.ObjectId(businessId);
+
+  const enrollments = await CourseEnrollment.find({
+    businessId: bId,
+    status: { $in: ["ACTIVE", "COMPLETED"] },
+  })
+    .select("learnerUserId enrolledAt createdAt")
+    .lean();
+
+  if (enrollments.length === 0) return;
+
+  const learnerIds = Array.from(
+    new Set(enrollments.map((e) => e.learnerUserId.toString()))
+  ).map((id) => new Types.ObjectId(id));
+
+  const [users, profiles, paidPurchases, existingCustomers] = await Promise.all([
+    User.find({ _id: { $in: learnerIds } }).select("_id name email").lean(),
+    LearnerProfile.find({ userId: { $in: learnerIds } }).select("userId phone").lean(),
+    CoursePurchase.find({
+      businessId: bId,
+      learnerUserId: { $in: learnerIds },
+      status: "PAID",
+    })
+      .select("learnerUserId amountMinor")
+      .lean(),
+    Customer.find({ businessId: bId, email: { $exists: true, $ne: null } })
+      .select("email")
+      .lean(),
+  ]);
+
+  const existingEmails = new Set(
+    existingCustomers
+      .map((c) => c.email?.trim().toLowerCase())
+      .filter((email): email is string => Boolean(email))
+  );
+
+  const profilePhoneMap = new Map(
+    profiles.map((p) => [p.userId.toString(), p.phone])
+  );
+  const spentByLearner = new Map<string, number>();
+  for (const purchase of paidPurchases) {
+    const key = purchase.learnerUserId.toString();
+    spentByLearner.set(key, (spentByLearner.get(key) ?? 0) + (purchase.amountMinor ?? 0));
+  }
+  const latestEnrolledMap = new Map<string, Date>();
+  for (const enr of enrollments) {
+    const key = enr.learnerUserId.toString();
+    const dt = enr.enrolledAt ?? enr.createdAt ?? new Date();
+    const prev = latestEnrolledMap.get(key);
+    if (!prev || dt > prev) latestEnrolledMap.set(key, dt);
+  }
+
+  for (const user of users) {
+    const cleanEmail = user.email?.trim().toLowerCase();
+    if (!cleanEmail || existingEmails.has(cleanEmail)) continue;
+    existingEmails.add(cleanEmail);
+
+    const key = user._id.toString();
+    const spentMinor = spentByLearner.get(key) ?? 0;
+    await Customer.findOneAndUpdate(
+      { businessId: bId, email: cleanEmail },
+      {
+        $setOnInsert: {
+          businessId: bId,
+          name: user.name?.trim() || cleanEmail,
+          email: cleanEmail,
+          ...(profilePhoneMap.get(key) ? { phone: profilePhoneMap.get(key) } : {}),
+          source: "STARTIFY_LEARN",
+          tags: ["Startify Learn", "Course Student"],
+          notes: "Enrolled via Startify Learn",
+          totalBookings: 0,
+          totalSpentMinor: spentMinor,
+          lastVisitAt: latestEnrolledMap.get(key) ?? new Date(),
+        },
+      },
+      { upsert: true }
+    );
+  }
+}
 
 export async function listCustomers(params: {
   businessId: string;
@@ -12,12 +177,18 @@ export async function listCustomers(params: {
   limit?: number;
 }) {
   await connectDB();
+  const bId = new Types.ObjectId(params.businessId);
+  const { backfillCourseInvoices } = await import("./billing.service");
+  await Promise.all([
+    syncBusinessLearnersToCustomers(params.businessId),
+    backfillCourseInvoices({ businessId: params.businessId }),
+  ]);
   const page = Math.max(1, params.page ?? 1);
   const limit = Math.min(50, Math.max(1, params.limit ?? 20));
   const skip = (page - 1) * limit;
 
   const filter: Record<string, unknown> = {
-    businessId: new Types.ObjectId(params.businessId),
+    businessId: bId,
   };
 
   if (params.search && params.search.trim().length > 0) {
@@ -26,17 +197,49 @@ export async function listCustomers(params: {
     filter.$or = [{ name: regex }, { email: regex }, { phone: regex }, { company: regex }];
   }
 
-  const [items, total] = await Promise.all([
+  const [items, total, website] = await Promise.all([
     Customer.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),
     Customer.countDocuments(filter),
+    Website.findOne({ businessId: bId }).select("theme.primaryColor branding.logoUrl").lean(),
   ]);
 
+  const invoices =
+    items.length > 0
+      ? await Invoice.find({
+          businessId: bId,
+          customerId: { $in: items.map((c) => c._id) },
+        })
+          .sort({ issueDate: -1, createdAt: -1 })
+          .lean()
+      : [];
+
+  const invoicesByCustomer = new Map<string, typeof invoices>();
+  for (const inv of invoices) {
+    const cKey = inv.customerId.toString();
+    const list = invoicesByCustomer.get(cKey) ?? [];
+    list.push(inv);
+    invoicesByCustomer.set(cKey, list);
+  }
+
   return {
-    items: items.map((c) => ({ ...c, id: c._id.toString() })),
+    items: items.map((c) => ({
+      ...c,
+      id: c._id.toString(),
+      invoices: (invoicesByCustomer.get(c._id.toString()) ?? []).map((inv) => ({
+        ...inv,
+        id: inv._id.toString(),
+        issueDate: inv.issueDate.toISOString(),
+        dueDate: inv.dueDate.toISOString(),
+      })),
+    })),
+    ownerBrandTheme: {
+      primaryColor: website?.theme?.primaryColor || "#2563eb",
+      logoUrl: website?.branding?.logoUrl,
+    },
     total,
     page,
     limit,
@@ -49,6 +252,8 @@ export async function getCustomerDetail(businessId: string, customerId: string) 
   if (!Types.ObjectId.isValid(customerId)) {
     throw new AppError("INVALID_ID", "Invalid customer ID.", 400);
   }
+  const { backfillCourseInvoices } = await import("./billing.service");
+  await backfillCourseInvoices({ businessId });
   const bId = new Types.ObjectId(businessId);
   const cId = new Types.ObjectId(customerId);
 
@@ -65,8 +270,7 @@ export async function getCustomerDetail(businessId: string, customerId: string) 
       .limit(20)
       .lean(),
     Invoice.find({ businessId: bId, customerId: cId })
-      .select("invoiceNumber status totalMinor amountPaidMinor balanceDueMinor issueDate dueDate")
-      .sort({ issueDate: -1 })
+      .sort({ issueDate: -1, createdAt: -1 })
       .limit(20)
       .lean(),
     LeadActivity.find({ businessId: bId, customerId: cId })
@@ -78,7 +282,12 @@ export async function getCustomerDetail(businessId: string, customerId: string) 
   return {
     customer: { ...customer, id: customer._id.toString() },
     bookings: bookings.map((b) => ({ ...b, id: b._id.toString() })),
-    invoices: invoices.map((i) => ({ ...i, id: i._id.toString() })),
+    invoices: invoices.map((i) => ({
+      ...i,
+      id: i._id.toString(),
+      issueDate: i.issueDate.toISOString(),
+      dueDate: i.dueDate.toISOString(),
+    })),
     activities: activities.map((a) => ({ ...a, id: a._id.toString() })),
   };
 }

@@ -29,6 +29,8 @@ export interface IInvoice extends Document {
   businessId: Types.ObjectId;
   customerId: Types.ObjectId;
   bookingId?: Types.ObjectId;
+  coursePurchaseId?: Types.ObjectId;
+  learnerUserId?: Types.ObjectId;
   invoiceNumber: string;
   status: InvoiceStatus;
   currency: string;
@@ -86,6 +88,8 @@ const InvoiceSchema = new Schema<IInvoice>(
     businessId: { type: Schema.Types.ObjectId, ref: "Business", required: true, index: true },
     customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true },
     bookingId: { type: Schema.Types.ObjectId, ref: "Booking" },
+    coursePurchaseId: { type: Schema.Types.ObjectId, ref: "CoursePurchase" },
+    learnerUserId: { type: Schema.Types.ObjectId, ref: "User" },
     invoiceNumber: { type: String, required: true, trim: true, maxlength: 40 },
     status: { type: String, enum: INVOICE_STATUSES, default: "DRAFT" },
     currency: { type: String, default: "INR" },
@@ -126,6 +130,12 @@ const InvoiceSchema = new Schema<IInvoice>(
 InvoiceSchema.index({ businessId: 1, invoiceNumber: 1 }, { unique: true });
 InvoiceSchema.index({ businessId: 1, status: 1, createdAt: -1 });
 InvoiceSchema.index({ businessId: 1, customerId: 1, createdAt: -1 });
+InvoiceSchema.index({ coursePurchaseId: 1 }, { unique: true, sparse: true });
+InvoiceSchema.index({ learnerUserId: 1, createdAt: -1 });
+
+if (models.Invoice && !models.Invoice.schema.path("coursePurchaseId")) {
+  delete models.Invoice;
+}
 
 export const Invoice: Model<IInvoice> =
   models.Invoice || model<IInvoice>("Invoice", InvoiceSchema);
@@ -198,7 +208,7 @@ export interface ISubscription extends Document {
   businessId: Types.ObjectId;
   planId: PlanId;
   billingInterval: BillingInterval;
-  status: "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED" | "PENDING";
+  status: "ACTIVE" | "TRIALING" | "PAST_DUE" | "CANCELLED" | "PENDING" | "HALTED";
   razorpayCustomerId?: string;
   razorpaySubscriptionId?: string;
   razorpayPlanId?: string;
@@ -206,6 +216,13 @@ export interface ISubscription extends Document {
   lastPaymentId?: string;
   currentPeriodStart?: Date;
   currentPeriodEnd?: Date;
+  nextBillingAt?: Date;
+  gracePeriodEndsAt?: Date;
+  failedPaymentCount: number;
+  lastFailedAt?: Date;
+  lastFailureReason?: string;
+  pendingPlanId?: PlanId;
+  pendingBillingInterval?: BillingInterval;
   cancelAtPeriodEnd: boolean;
   cancelledAt?: Date;
   customLimits?: Record<string, unknown>;
@@ -220,7 +237,7 @@ const SubscriptionSchema = new Schema<ISubscription>(
     billingInterval: { type: String, enum: ["MONTHLY", "YEARLY"], default: "MONTHLY" },
     status: {
       type: String,
-      enum: ["ACTIVE", "TRIALING", "PAST_DUE", "CANCELLED", "PENDING"],
+      enum: ["ACTIVE", "TRIALING", "PAST_DUE", "CANCELLED", "PENDING", "HALTED"],
       default: "ACTIVE",
     },
     razorpayCustomerId: { type: String },
@@ -230,6 +247,13 @@ const SubscriptionSchema = new Schema<ISubscription>(
     lastPaymentId: { type: String },
     currentPeriodStart: { type: Date },
     currentPeriodEnd: { type: Date },
+    nextBillingAt: { type: Date },
+    gracePeriodEndsAt: { type: Date },
+    failedPaymentCount: { type: Number, default: 0, min: 0 },
+    lastFailedAt: { type: Date },
+    lastFailureReason: { type: String, maxlength: 400 },
+    pendingPlanId: { type: String, enum: PLAN_IDS },
+    pendingBillingInterval: { type: String, enum: ["MONTHLY", "YEARLY"] },
     cancelAtPeriodEnd: { type: Boolean, default: false },
     cancelledAt: { type: Date },
     customLimits: { type: Schema.Types.Mixed },
@@ -240,24 +264,94 @@ const SubscriptionSchema = new Schema<ISubscription>(
 export const Subscription: Model<ISubscription> =
   models.Subscription || model<ISubscription>("Subscription", SubscriptionSchema);
 
+export interface ISubscriptionTransaction extends Document {
+  _id: Types.ObjectId;
+  businessId: Types.ObjectId;
+  subscriptionId: Types.ObjectId;
+  planId: PlanId;
+  billingInterval: BillingInterval;
+  type: "PURCHASE" | "RENEWAL" | "UPGRADE" | "DOWNGRADE" | "REFUND" | "MANUAL_ADJUSTMENT";
+  status: "INITIATED" | "CAPTURED" | "FAILED" | "REFUNDED";
+  amountMinor: number;
+  currency: string;
+  invoiceNumber: string;
+  idempotencyKey: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  razorpaySubscriptionId?: string;
+  failureReason?: string;
+  periodStart?: Date;
+  periodEnd?: Date;
+  paidAt?: Date;
+  refundedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const SubscriptionTransactionSchema = new Schema<ISubscriptionTransaction>(
+  {
+    businessId: { type: Schema.Types.ObjectId, ref: "Business", required: true, index: true },
+    subscriptionId: { type: Schema.Types.ObjectId, ref: "Subscription", required: true, index: true },
+    planId: { type: String, enum: PLAN_IDS, required: true },
+    billingInterval: { type: String, enum: ["MONTHLY", "YEARLY"], required: true },
+    type: {
+      type: String,
+      enum: ["PURCHASE", "RENEWAL", "UPGRADE", "DOWNGRADE", "REFUND", "MANUAL_ADJUSTMENT"],
+      default: "PURCHASE",
+    },
+    status: {
+      type: String,
+      enum: ["INITIATED", "CAPTURED", "FAILED", "REFUNDED"],
+      default: "INITIATED",
+      index: true,
+    },
+    amountMinor: { type: Number, required: true, min: 0 },
+    currency: { type: String, default: "INR" },
+    invoiceNumber: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, required: true, unique: true },
+    razorpayOrderId: { type: String, sparse: true },
+    razorpayPaymentId: { type: String, sparse: true },
+    razorpaySubscriptionId: { type: String, sparse: true },
+    failureReason: { type: String, maxlength: 400 },
+    periodStart: { type: Date },
+    periodEnd: { type: Date },
+    paidAt: { type: Date },
+    refundedAt: { type: Date },
+  },
+  { timestamps: true }
+);
+
+SubscriptionTransactionSchema.index({ businessId: 1, createdAt: -1 });
+
+export const SubscriptionTransaction: Model<ISubscriptionTransaction> =
+  models.SubscriptionTransaction ||
+  model<ISubscriptionTransaction>("SubscriptionTransaction", SubscriptionTransactionSchema);
+
 export interface IWebhookEvent extends Document {
   _id: Types.ObjectId;
-  provider: "RAZORPAY";
+  provider: "RAZORPAY" | "RAZORPAY_ROUTE";
   eventId: string;
   eventType: string;
   payloadHash: string;
   status: "PROCESSED" | "IGNORED" | "FAILED";
+  errorMessage?: string;
   processedAt: Date;
   createdAt: Date;
 }
 
 const WebhookEventSchema = new Schema<IWebhookEvent>(
   {
-    provider: { type: String, enum: ["RAZORPAY"], required: true, default: "RAZORPAY" },
+    provider: {
+      type: String,
+      enum: ["RAZORPAY", "RAZORPAY_ROUTE"],
+      required: true,
+      default: "RAZORPAY",
+    },
     eventId: { type: String, required: true, unique: true },
     eventType: { type: String, required: true },
     payloadHash: { type: String, required: true },
     status: { type: String, enum: ["PROCESSED", "IGNORED", "FAILED"], default: "PROCESSED" },
+    errorMessage: { type: String, maxlength: 500 },
     processedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }

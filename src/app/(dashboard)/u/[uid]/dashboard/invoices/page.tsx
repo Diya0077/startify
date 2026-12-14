@@ -68,7 +68,9 @@ interface InvoiceDoc {
 
 export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<InvoiceDoc[]>([]);
-  const [customers, setCustomers] = useState<Array<{ id: string; name: string }>>([]);
+  const [customers, setCustomers] = useState<
+    Array<{ id: string; name: string; email?: string; source?: string }>
+  >([]);
   const [services, setServices] = useState<
     Array<{ id: string; name: string; priceMinor: number; taxRateBps: number }>
   >([]);
@@ -106,7 +108,9 @@ export default function InvoicesPage() {
     try {
       const [invRes, custRes, svcRes, webRes] = await Promise.all([
         apiFetch<{ items: InvoiceDoc[] }>("/api/invoices"),
-        apiFetch<{ items: Array<{ id: string; name: string }> }>("/api/customers?limit=50"),
+        apiFetch<{
+          items: Array<{ id: string; name: string; email?: string; source?: string }>;
+        }>("/api/customers?limit=50"),
         apiFetch<{ items: Array<{ id: string; name: string; priceMinor: number; taxRateBps: number }> }>(
           "/api/services"
         ),
@@ -373,6 +377,8 @@ export default function InvoicesPage() {
                     {customers.map((c) => (
                       <SelectItem key={c.id} value={c.id}>
                         {c.name}
+                        {c.email ? ` (${c.email})` : ""}
+                        {c.source === "STARTIFY_LEARN" ? " · Course Student" : ""}
                       </SelectItem>
                     ))}
                   </SelectContent>

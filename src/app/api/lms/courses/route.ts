@@ -2,6 +2,7 @@ import { z } from "zod";
 import { requireTenantContext } from "@/server/auth/tenant";
 import { assertSameOrigin, handleApiError, ok } from "@/server/security/http";
 import { createRequestId } from "@/server/security/logger";
+import { getBusinessEntitlements } from "@/server/services/entitlement.service";
 import { createBusinessCourse, listBusinessCourses } from "@/server/services/lms.service";
 
 const createCourseSchema = z.object({
@@ -24,8 +25,22 @@ export async function GET() {
   const requestId = createRequestId();
   try {
     const ctx = await requireTenantContext("services:read");
-    const courses = await listBusinessCourses(ctx.businessId);
-    return ok({ courses }, 200, requestId);
+    const [courses, entitlement] = await Promise.all([
+      listBusinessCourses(ctx.businessId),
+      getBusinessEntitlements(ctx.businessId),
+    ]);
+    return ok(
+      {
+        courses,
+        courseLimit: {
+          planId: entitlement.planId,
+          used: courses.length,
+          max: entitlement.entitlements.maxCourses,
+        },
+      },
+      200,
+      requestId
+    );
   } catch (error) {
     return handleApiError(error, "/api/lms/courses", requestId);
   }
