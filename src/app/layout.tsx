@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,11 @@ const siteTitle = "Startify — All-in-One Business OS, CRM & Website Builder";
 const siteDescription =
 	"Build your website, manage CRM, bookings, invoices, and analytics in one place with Startify.";
 const ogImageUrl = "https://ogcdn.net/9796680b-fa7c-4aad-a41c-65ed59f3f915/v1/og.png";
+
+export const viewport: Viewport = {
+	width: "device-width",
+	initialScale: 1,
+};
 
 export const metadata: Metadata = {
 	title: {

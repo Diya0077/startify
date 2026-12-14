@@ -26,11 +26,13 @@ import {
   ArrowUp,
   Box,
   Check,
+  Code2,
   Columns2,
   Columns3,
   Copy,
   CreditCard,
   ExternalLink,
+  FileCode2,
   FilePlus2,
   Globe,
   GraduationCap,
@@ -100,6 +102,8 @@ import { CustomDomainsPanel } from "@/components/website-builder/custom-domains-
 import { WebsiteReviewsPanel } from "@/components/website-builder/website-reviews-panel";
 import { WebsitePaymentsPanel } from "@/components/website-builder/website-payments-panel";
 import { AiWebsiteBuilderDialog } from "@/components/website-builder/ai-website-builder-dialog";
+import { WebsiteHtmlDialog } from "@/components/website-builder/website-html-dialog";
+import { HtmlCodeEditor } from "@/components/website-builder/html-code-editor";
 import {
   SOCIAL_PLATFORM_OPTIONS,
   SocialBrandIcon,
@@ -178,8 +182,10 @@ interface CustomPageDoc {
   title: string;
   slug: string;
   isPublished: boolean;
+  pageMode?: "BLOCKS" | "CUSTOM_HTML";
+  customHtml?: string;
   blocks: Array<{
-    type: "heading" | "text" | "image" | "cta" | "contact" | "spacer";
+    type: "heading" | "text" | "image" | "cta" | "contact" | "spacer" | "html";
     heading?: string;
     body?: string;
     data?: Record<string, unknown>;
@@ -225,6 +231,7 @@ const PALETTE_TILES: PaletteTileDef[] = [
   { key: "widget:video", label: "Video Embed", hint: "YouTube / MP4 embed", group: "basic", icon: Video },
   { key: "widget:divider", label: "Divider", hint: "Hairline separator", group: "basic", icon: Minus },
   { key: "widget:spacer", label: "Spacer", hint: "Vertical spacing", group: "basic", icon: Rows2 },
+  { key: "widget:html", label: "Custom HTML", hint: "Starter+ HTML/CSS", group: "basic", icon: Code2 },
   // Dynamic Business Sections
   { key: "widget:hero", label: "Hero Section", hint: "Banner + media", group: "business", icon: LayoutTemplate },
   { key: "widget:services", label: "Programs Grid", hint: "Catalog & plans", group: "business", icon: LayoutGrid },
@@ -379,6 +386,7 @@ function createNodeFromPaletteKey(
     social: "Social Links",
     navbar: "Navigation Bar",
     footer: "Footer",
+    html: "Custom HTML",
   };
 
   const defaults: Partial<Record<ElementorWidgetType, WidgetSettings>> = {
@@ -408,6 +416,10 @@ function createNodeFromPaletteKey(
     booking: { heading: "Book an Appointment", buttonText: "Schedule Now", buttonHref: "#services" },
     payment: { heading: "Pay Online", paymentAmount: 499, paymentDescription: "Pay securely via UPI, QR Code, or Razorpay." },
     social: { socialLinks: [{ platform: "Instagram", url: "https://instagram.com" }, { platform: "YouTube", url: "https://youtube.com" }] },
+    html: {
+      heading: "Custom HTML Block",
+      body: '<section style="padding: 24px; border-radius: 16px; border: 1px solid #e2e8f0;">\n  <h3>Custom HTML Section</h3>\n  <p>Edit raw HTML and inline styles in the Inspect panel.</p>\n</section>',
+    },
   };
 
   const rootNode: WidgetNode = {
@@ -450,12 +462,21 @@ export default function WebsiteBuilderPage() {
   const [newPageOpen, setNewPageOpen] = useState(false);
   const [newPageTitle, setNewPageTitle] = useState("");
   const [newPageSlug, setNewPageSlug] = useState("");
+  const [newPageMode, setNewPageMode] = useState<"BLOCKS" | "CUSTOM_HTML">("BLOCKS");
+  const [newPageHtml, setNewPageHtml] = useState("");
   const [linkPageInNavbar, setLinkPageInNavbar] = useState(true);
+
+  const [siteEntitlements, setSiteEntitlements] = useState<{
+    planId: string;
+    customHtmlEnabled: boolean;
+    aiEnabled: boolean;
+  }>({ planId: "FREE", customHtmlEnabled: false, aiEnabled: false });
 
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [reviewsOpen, setReviewsOpen] = useState(false);
   const [paymentsOpen, setPaymentsOpen] = useState(false);
   const [aiBuilderOpen, setAiBuilderOpen] = useState(false);
+  const [htmlDialogOpen, setHtmlDialogOpen] = useState(false);
   const [autosaveStatus, setAutosaveStatus] = useState<"saved" | "saving" | "unsaved">("saved");
   const [deletePageTarget, setDeletePageTarget] = useState<CustomPageDoc | null>(null);
   const [deletingPage, setDeletingPage] = useState(false);
@@ -474,7 +495,10 @@ export default function WebsiteBuilderPage() {
     setLoading(true);
     try {
       const [siteRes, pagesRes, svcRes, coursesRes, bizRes] = await Promise.all([
-        apiFetch<{ website: WebsiteDoc }>("/api/website"),
+        apiFetch<{
+          website: WebsiteDoc;
+          entitlements?: { planId: string; customHtmlEnabled: boolean; aiEnabled: boolean };
+        }>("/api/website"),
         apiFetch<{ pages: CustomPageDoc[] }>("/api/website/pages"),
         apiFetch<{ items: StorefrontServiceItem[] }>("/api/services"),
         apiFetch<{ courses: Array<StorefrontCourseItem & { status?: string }> }>("/api/lms/courses").catch(
@@ -505,6 +529,9 @@ export default function WebsiteBuilderPage() {
       }
 
       setSite(w);
+      if (siteRes.entitlements) {
+        setSiteEntitlements(siteRes.entitlements);
+      }
       setCustomPages(pagesRes.pages);
       setServices(svcRes.items);
       setCourses((coursesRes.courses ?? []).filter((c) => !c.status || c.status === "PUBLISHED"));
@@ -675,6 +702,7 @@ export default function WebsiteBuilderPage() {
           }),
         });
         if (activeCustomPage) {
+          const isCustomHtml = activeCustomPage.pageMode === "CUSTOM_HTML";
           const pageTree = getLayoutTreeForCustomPage(activeCustomPage);
           await apiFetch(`/api/website/pages/${activeCustomPage.id}`, {
             method: "PATCH",
@@ -682,14 +710,18 @@ export default function WebsiteBuilderPage() {
               title: activeCustomPage.title,
               slug: activeCustomPage.slug,
               isPublished: activeCustomPage.isPublished,
-              blocks: [
-                {
-                  id: "tree-root",
-                  type: "heading",
-                  heading: activeCustomPage.title,
-                  data: { blockId: "tree-root", layoutTree: pageTree },
-                },
-              ],
+              pageMode: isCustomHtml ? "CUSTOM_HTML" : "BLOCKS",
+              ...(isCustomHtml ? { customHtml: activeCustomPage.customHtml ?? "" } : {}),
+              blocks: isCustomHtml
+                ? []
+                : [
+                    {
+                      id: "tree-root",
+                      type: "heading",
+                      heading: activeCustomPage.title,
+                      data: { blockId: "tree-root", layoutTree: pageTree },
+                    },
+                  ],
             }),
           });
         }
@@ -740,6 +772,10 @@ export default function WebsiteBuilderPage() {
     insertIndex?: number
   ) {
     if (!site) return;
+    if (paletteKey === "widget:html" && !siteEntitlements.customHtmlEnabled) {
+      toast.error("Custom HTML widgets are available on the Starter plan and above.");
+      return;
+    }
     try {
       const tree = getTree();
       const { rootNode, extraSubNodes } = createNodeFromPaletteKey(paletteKey);
@@ -968,6 +1004,7 @@ export default function WebsiteBuilderPage() {
       setSite(siteRes.website);
 
       if (activeCustomPage) {
+        const isCustomHtml = activeCustomPage.pageMode === "CUSTOM_HTML";
         const pageTree = getLayoutTreeForCustomPage(activeCustomPage);
         const pageRes = await apiFetch<{ page: CustomPageDoc }>(`/api/website/pages/${activeCustomPage.id}`, {
           method: "PATCH",
@@ -975,14 +1012,18 @@ export default function WebsiteBuilderPage() {
             title: activeCustomPage.title,
             slug: activeCustomPage.slug,
             isPublished: activeCustomPage.isPublished,
-            blocks: [
-              {
-                id: "tree-root",
-                type: "heading",
-                heading: activeCustomPage.title,
-                data: { blockId: "tree-root", layoutTree: pageTree },
-              },
-            ],
+            pageMode: isCustomHtml ? "CUSTOM_HTML" : "BLOCKS",
+            ...(isCustomHtml ? { customHtml: activeCustomPage.customHtml ?? "" } : {}),
+            blocks: isCustomHtml
+              ? []
+              : [
+                  {
+                    id: "tree-root",
+                    type: "heading",
+                    heading: activeCustomPage.title,
+                    data: { blockId: "tree-root", layoutTree: pageTree },
+                  },
+                ],
           }),
         });
         setCustomPages((prev) => prev.map((p) => (p.id === pageRes.page.id ? pageRes.page : p)));
@@ -1012,20 +1053,37 @@ export default function WebsiteBuilderPage() {
     }
     setSaving(true);
     try {
+      const isCustomHtml = newPageMode === "CUSTOM_HTML";
+      if (isCustomHtml && !siteEntitlements.customHtmlEnabled) {
+        toast.error("Custom HTML pages require Starter Plan or above.");
+        setSaving(false);
+        return;
+      }
+
       const created = await apiFetch<{ page: CustomPageDoc }>("/api/website/pages", {
         method: "POST",
         body: JSON.stringify({
           title: newPageTitle.trim(),
           slug: cleanSlug,
           isPublished: true,
-          blocks: [
-            {
-              id: nextCustomPageBlockId(),
-              type: "heading",
-              heading: newPageTitle.trim(),
-              body: `Explore ${newPageTitle.trim()} at ${site.branding.businessName}.`,
-            },
-          ],
+          pageMode: newPageMode,
+          ...(isCustomHtml
+            ? {
+                customHtml:
+                  newPageHtml.trim() ||
+                  `<section style="padding: 32px; border-radius: 16px; border: 1px solid #e2e8f0;">\n  <h1>${newPageTitle.trim()}</h1>\n  <p>Edit this custom HTML page directly in Website Studio.</p>\n</section>`,
+              }
+            : {}),
+          blocks: isCustomHtml
+            ? []
+            : [
+                {
+                  id: nextCustomPageBlockId(),
+                  type: "heading",
+                  heading: newPageTitle.trim(),
+                  body: `Explore ${newPageTitle.trim()} at ${site.branding.businessName}.`,
+                },
+              ],
         }),
       });
 
@@ -1056,6 +1114,8 @@ export default function WebsiteBuilderPage() {
       setNewPageOpen(false);
       setNewPageTitle("");
       setNewPageSlug("");
+      setNewPageMode("BLOCKS");
+      setNewPageHtml("");
       toast.success(`Page "/site/${site.slug}/${created.page.slug}" created!`);
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Failed to create page");
@@ -1102,6 +1162,7 @@ export default function WebsiteBuilderPage() {
           }),
         });
         if (activeCustomPage) {
+          const isCustomHtml = activeCustomPage.pageMode === "CUSTOM_HTML";
           const pageTree = getLayoutTreeForCustomPage(activeCustomPage);
           await apiFetch(`/api/website/pages/${activeCustomPage.id}`, {
             method: "PATCH",
@@ -1109,14 +1170,18 @@ export default function WebsiteBuilderPage() {
               title: activeCustomPage.title,
               slug: activeCustomPage.slug,
               isPublished: activeCustomPage.isPublished,
-              blocks: [
-                {
-                  id: "tree-root",
-                  type: "heading",
-                  heading: activeCustomPage.title,
-                  data: { blockId: "tree-root", layoutTree: pageTree },
-                },
-              ],
+              pageMode: isCustomHtml ? "CUSTOM_HTML" : "BLOCKS",
+              ...(isCustomHtml ? { customHtml: activeCustomPage.customHtml ?? "" } : {}),
+              blocks: isCustomHtml
+                ? []
+                : [
+                    {
+                      id: "tree-root",
+                      type: "heading",
+                      heading: activeCustomPage.title,
+                      data: { blockId: "tree-root", layoutTree: pageTree },
+                    },
+                  ],
             }),
           });
         }
@@ -1492,6 +1557,15 @@ export default function WebsiteBuilderPage() {
               >
                 <Sparkles className="mr-1 h-3.5 w-3.5" /> AI Studio
               </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setHtmlDialogOpen(true)}
+                className="h-7 rounded-md px-2.5 text-xs font-medium"
+              >
+                <FileCode2 className="mr-1 h-3.5 w-3.5 text-indigo-500" /> HTML Import / Export
+              </Button>
             </div>
             <p className="hidden text-[11px] text-muted-foreground lg:block">
               Click any heading, paragraph, or button on the canvas to edit inline
@@ -1510,6 +1584,68 @@ export default function WebsiteBuilderPage() {
           <div className="grid gap-5 xl:grid-cols-[415px_1fr] xl:items-start">
             {/* Left Elementor Dock */}
             <Card className="border-border/70 p-4">
+              {activeCustomPage?.pageMode === "CUSTOM_HTML" ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <Badge variant="outline" className="mb-1 text-[10px] text-indigo-600">
+                        Custom HTML Page
+                      </Badge>
+                      <h2 className="text-sm font-bold">{activeCustomPage.title}</h2>
+                      <p className="text-[11px] text-muted-foreground">/site/{site.slug}/{activeCustomPage.slug}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="text-destructive"
+                      onClick={() => handleDeleteCustomPage(activeCustomPage)}
+                    >
+                      <Trash2 className="mr-1 h-3.5 w-3.5" /> Delete
+                    </Button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Page Title</Label>
+                    <Input
+                      value={activeCustomPage.title}
+                      onChange={(e) => {
+                        setAutosaveStatus("unsaved");
+                        setCustomPages((prev) =>
+                          prev.map((p) => (p.id === activeCustomPage.id ? { ...p, title: e.target.value } : p))
+                        );
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <Label className="flex items-center gap-1.5 text-xs">
+                        <Code2 className="h-3.5 w-3.5 text-indigo-500" /> HTML &amp; Scoped CSS
+                      </Label>
+                      <Button type="button" size="xs" variant="outline" onClick={() => setHtmlDialogOpen(true)}>
+                        Import / Export
+                      </Button>
+                    </div>
+                    <HtmlCodeEditor
+                      value={activeCustomPage.customHtml ?? ""}
+                      height="360px"
+                      onChange={(val) => {
+                        setAutosaveStatus("unsaved");
+                        setCustomPages((prev) =>
+                          prev.map((p) =>
+                            p.id === activeCustomPage.id ? { ...p, customHtml: val } : p
+                          )
+                        );
+                      }}
+                      placeholder="<section><h1>My Custom HTML Page</h1></section>"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      Preview updates live on the right. Scripts are automatically stripped for security.
+                    </p>
+                  </div>
+                </div>
+              ) : (
               <Tabs value={activeTab} onValueChange={(v) => v && setActiveTab(v as typeof activeTab)}>
                 <TabsList className="grid w-full grid-cols-5">
                   <TabsTrigger value="elements" className="text-[11px] px-1">Widgets</TabsTrigger>
@@ -2810,6 +2946,23 @@ export default function WebsiteBuilderPage() {
                         </div>
                       )}
 
+                      {selectedNode.widgetType === "html" && (
+                        <div className="space-y-2">
+                          <Label className="flex items-center gap-1.5 text-xs">
+                            <Code2 className="h-3.5 w-3.5 text-indigo-500" /> Custom HTML Code
+                          </Label>
+                          <HtmlCodeEditor
+                            value={selectedNode.settings?.body ?? ""}
+                            height="220px"
+                            onChange={(val) => updateWidgetSettings(selectedNode.id, { body: val })}
+                            placeholder="<section>...</section>"
+                          />
+                          <p className="text-[10px] text-muted-foreground">
+                            Supports custom HTML markup, inline styles, and scoped &lt;style&gt; blocks.
+                          </p>
+                        </div>
+                      )}
+
                       {selectedNode.widgetType === "payment" && (
                         <div className="space-y-2.5">
                           <div className="space-y-1">
@@ -3710,6 +3863,7 @@ export default function WebsiteBuilderPage() {
                   </div>
                 </TabsContent>
               </Tabs>
+              )}
             </Card>
 
             {/* Right Live Interactive Canvas */}
@@ -3748,7 +3902,14 @@ export default function WebsiteBuilderPage() {
                   onPreviewModeChange={(nextMode) =>
                     setSite({ ...site, theme: { ...site.theme, mode: nextMode } })
                   }
-                  treeOverride={activeCustomPage ? tree : undefined}
+                  treeOverride={
+                    activeCustomPage && activeCustomPage.pageMode !== "CUSTOM_HTML" ? tree : undefined
+                  }
+                  customHtmlOverride={
+                    activeCustomPage?.pageMode === "CUSTOM_HTML"
+                      ? (activeCustomPage.customHtml ?? "")
+                      : undefined
+                  }
                   site={{
                     slug: site.slug,
                     templateId: site.templateId,
@@ -3811,6 +3972,45 @@ export default function WebsiteBuilderPage() {
                 />
               </div>
             </div>
+            <div className="space-y-1.5">
+              <Label>Page Type</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={newPageMode === "BLOCKS" ? "default" : "outline"}
+                  onClick={() => setNewPageMode("BLOCKS")}
+                >
+                  Visual Blocks
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={newPageMode === "CUSTOM_HTML" ? "default" : "outline"}
+                  onClick={() => setNewPageMode("CUSTOM_HTML")}
+                >
+                  <Code2 className="mr-1.5 h-3.5 w-3.5" /> Custom HTML (Starter+)
+                </Button>
+              </div>
+              {newPageMode === "CUSTOM_HTML" && !siteEntitlements.customHtmlEnabled && (
+                <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-700 dark:text-amber-300">
+                  Custom HTML pages require the Starter plan or higher. Upgrade in Settings → Billing.
+                </p>
+              )}
+            </div>
+
+            {newPageMode === "CUSTOM_HTML" && (
+              <div className="space-y-1.5">
+                <Label>Initial HTML Code (optional)</Label>
+                <HtmlCodeEditor
+                  value={newPageHtml}
+                  height="160px"
+                  onChange={setNewPageHtml}
+                  placeholder={"<section style='padding: 32px;'>\n  <h1>Custom Page</h1>\n</section>"}
+                />
+              </div>
+            )}
+
             <label className="flex items-center gap-2 text-xs">
               <input
                 type="checkbox"
@@ -3871,6 +4071,60 @@ export default function WebsiteBuilderPage() {
         onOpenChange={setAiBuilderOpen}
         currentTree={tree}
         onApplyLayoutTree={(nextTree) => updateTree(nextTree)}
+      />
+
+      {/* Starter+ Website HTML Import / Export Dialog */}
+      <WebsiteHtmlDialog
+        open={htmlDialogOpen}
+        onOpenChange={setHtmlDialogOpen}
+        customHtmlEnabled={siteEntitlements.customHtmlEnabled}
+        planId={siteEntitlements.planId}
+        site={{
+          slug: site.slug,
+          templateId: site.templateId,
+          industry: businessMeta.industry,
+          currency: businessMeta.currency,
+          theme: site.theme,
+          branding: site.branding,
+          sections: site.sections,
+          services,
+          courses,
+        }}
+        activeTree={tree}
+        activePageId={activePageId}
+        activePageTitle={activeCustomPage ? activeCustomPage.title : "Home Page"}
+        activeCustomPage={activeCustomPage ?? undefined}
+        onImportIntoCurrentTree={(nextTree) => updateTree(nextTree)}
+        onPageSaved={async (savedPage, addToNav, isUpdate) => {
+          setCustomPages((prev) =>
+            isUpdate
+              ? prev.map((p) => (p.id === savedPage.id ? (savedPage as CustomPageDoc) : p))
+              : [...prev, savedPage as CustomPageDoc]
+          );
+          if (!isUpdate && addToNav && site) {
+            const navbar = site.sections.navbar ?? DEFAULT_NAVBAR;
+            const updatedNav: NavbarConfig = {
+              ...navbar,
+              links: [
+                ...navbar.links,
+                {
+                  id: nextTreeNodeId("nav"),
+                  label: savedPage.title,
+                  href: `/site/${site.slug}/${savedPage.slug}`,
+                },
+              ],
+            };
+            const siteRes = await apiFetch<{ website: WebsiteDoc }>("/api/website", {
+              method: "PATCH",
+              body: JSON.stringify({
+                sections: { ...site.sections, navbar: updatedNav },
+              }),
+            });
+            setSite(siteRes.website);
+          }
+          setActivePageId(savedPage.id);
+          setAutosaveStatus("saved");
+        }}
       />
 
       <ConfirmAlertDialog

@@ -23,6 +23,9 @@ export interface PurchaseInvoiceEmailProps {
   paidFormatted?: string;
   balanceFormatted?: string;
   supportEmail?: string;
+  actionLabel?: string;
+  actionUrl?: string;
+  noteText?: string;
 }
 
 export function PurchaseInvoiceEmail({
@@ -37,6 +40,9 @@ export function PurchaseInvoiceEmail({
   paidFormatted,
   balanceFormatted,
   supportEmail = "support@startify.in",
+  actionLabel,
+  actionUrl,
+  noteText,
 }: PurchaseInvoiceEmailProps) {
   return (
     <Html>
@@ -86,6 +92,30 @@ export function PurchaseInvoiceEmail({
               {paidFormatted && <Text style={rowStyle}>Paid: {paidFormatted}</Text>}
               {balanceFormatted && <Text style={rowStyle}>Balance Due: {balanceFormatted}</Text>}
             </Section>
+
+            {noteText && (
+              <Text style={paragraphStyle}>{noteText}</Text>
+            )}
+
+            {actionLabel && actionUrl && (
+              <Section style={{ textAlign: "center", margin: "16px 0" }}>
+                <a
+                  href={actionUrl}
+                  style={{
+                    backgroundColor: "#2563eb",
+                    color: "#ffffff",
+                    padding: "11px 22px",
+                    borderRadius: "10px",
+                    textDecoration: "none",
+                    fontWeight: "700",
+                    fontSize: "13px",
+                    display: "inline-block",
+                  }}
+                >
+                  {actionLabel}
+                </a>
+              </Section>
+            )}
 
             <Hr style={dividerStyle} />
             <Text style={footerStyle}>

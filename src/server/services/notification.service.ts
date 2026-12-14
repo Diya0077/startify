@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db/mongoose";
-import { deliverEmail } from "@/server/integrations/mailer";
+import { deliverEmail, type EmailAttachmentInput } from "@/server/integrations/mailer";
 import { Notification } from "@/server/models";
 import { logInfo, logWarn } from "@/server/security/logger";
 
@@ -13,6 +13,7 @@ export interface SendEmailInput {
   html: string;
   replyTo?: string;
   idempotencyKey?: string;
+  attachments?: EmailAttachmentInput[];
 }
 
 export async function sendTransactionalEmail(input: SendEmailInput): Promise<{
@@ -34,6 +35,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<{
     subject: input.subject,
     html: input.html,
     replyTo: input.replyTo,
+    attachments: input.attachments,
   });
 
   if (delivery.status === "FAILED") {

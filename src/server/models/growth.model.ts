@@ -279,6 +279,8 @@ export interface IWebsitePage extends Document {
   websiteId: Types.ObjectId;
   slug: string;
   title: string;
+  pageMode: "BLOCKS" | "CUSTOM_HTML";
+  customHtml?: string;
   blocks: Array<{ type: string; heading?: string; body?: string; data?: Record<string, unknown> }>;
   isPublished: boolean;
   createdAt: Date;
@@ -291,6 +293,8 @@ const WebsitePageSchema = new Schema<IWebsitePage>(
     websiteId: { type: Schema.Types.ObjectId, ref: "Website", required: true },
     slug: { type: String, required: true, lowercase: true, trim: true },
     title: { type: String, required: true, trim: true, maxlength: 120 },
+    pageMode: { type: String, enum: ["BLOCKS", "CUSTOM_HTML"], default: "BLOCKS" },
+    customHtml: { type: String, maxlength: 200000 },
     blocks: {
       type: [
         {
@@ -308,6 +312,10 @@ const WebsitePageSchema = new Schema<IWebsitePage>(
 );
 
 WebsitePageSchema.index({ websiteId: 1, slug: 1 }, { unique: true });
+
+if (process.env.NODE_ENV !== "production" && models.WebsitePage) {
+  delete models.WebsitePage;
+}
 
 export const WebsitePage: Model<IWebsitePage> =
   models.WebsitePage || model<IWebsitePage>("WebsitePage", WebsitePageSchema);

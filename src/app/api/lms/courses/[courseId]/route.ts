@@ -7,10 +7,31 @@ import {
   deleteCourseLesson,
   deleteCourseSection,
   getBusinessCourseWithCurriculum,
+  reorderCourseLessons,
+  reorderCourseSections,
   updateBusinessCourse,
   upsertCourseLesson,
   upsertCourseSection,
 } from "@/server/services/lms.service";
+
+function normalizeSafeResourceUrl(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
+
+function isSafeHttpUrl(val: string): boolean {
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 const patchCourseSchema = z.object({
   title: z.string().trim().min(3).max(160).optional(),
@@ -47,13 +68,24 @@ const curriculumActionSchema = z.discriminatedUnion("action", [
     description: z.string().trim().max(5000).optional(),
     durationMinutes: z.number().int().min(0).max(1200).optional(),
     isFreePreview: z.boolean().optional(),
+    isVisible: z.boolean().optional(),
     videoUrl: z.string().trim().max(1000).optional(),
+    videoProvider: z
+      .enum(["YOUTUBE", "VIMEO", "GOOGLE_DRIVE", "DROPBOX", "IMAGEKIT", "MP4", "NONE"])
+      .optional(),
+    videoThumbnailUrl: z.string().trim().max(1000).optional(),
+    videoAvailabilityStatus: z
+      .enum(["AVAILABLE", "UNAVAILABLE", "DELETED", "PRIVATE", "RESTRICTED", "UNKNOWN"])
+      .optional(),
     resources: z
       .array(
         z.object({
           id: z.string().min(1),
           title: z.string().trim().min(1).max(160),
-          url: z.string().trim().url().max(1000),
+          url: z.preprocess(
+            normalizeSafeResourceUrl,
+            z.string().trim().max(1000).refine(isSafeHttpUrl, "Must be a valid http(s) or Google Drive shareable URL")
+          ),
           type: z.enum(["PDF", "LINK", "ASSIGNMENT"]),
         })
       )
@@ -74,6 +106,21 @@ const curriculumActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("delete_lesson"),
     lessonId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal("reorder_sections"),
+    sectionIds: z.array(z.string().min(1)).min(1),
+  }),
+  z.object({
+    action: z.literal("reorder_lessons"),
+    sections: z
+      .array(
+        z.object({
+          sectionId: z.string().min(1),
+          lessonIds: z.array(z.string().min(1)),
+        })
+      )
+      .min(1),
   }),
 ]);
 
@@ -133,6 +180,14 @@ export async function POST(
     if (parsed.action === "upsert_lesson") {
       const lesson = await upsertCourseLesson(ctx.businessId, courseId, parsed.sectionId, parsed);
       return ok({ lesson }, 200, requestId);
+    }
+    if (parsed.action === "reorder_sections") {
+      const res = await reorderCourseSections(ctx.businessId, courseId, parsed.sectionIds);
+      return ok(res, 200, requestId);
+    }
+    if (parsed.action === "reorder_lessons") {
+      const res = await reorderCourseLessons(ctx.businessId, courseId, parsed.sections);
+      return ok(res, 200, requestId);
     }
     const res = await deleteCourseLesson(ctx.businessId, courseId, parsed.lessonId);
     return ok(res, 200, requestId);

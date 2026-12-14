@@ -16,14 +16,22 @@ export function CustomPageRenderer({
   page,
 }: {
   site: StorefrontData;
-  page: { id: string; title: string; slug: string; blocks: CustomPageBlockView[] };
+  page: {
+    id: string;
+    title: string;
+    slug: string;
+    pageMode?: "BLOCKS" | "CUSTOM_HTML";
+    customHtml?: string;
+    blocks: CustomPageBlockView[];
+  };
 }) {
   const tree = getLayoutTreeForCustomPage(page);
 
   return (
     <StorefrontRenderer
       site={site}
-      treeOverride={tree}
+      treeOverride={page.pageMode === "CUSTOM_HTML" ? undefined : tree}
+      customHtmlOverride={page.pageMode === "CUSTOM_HTML" ? (page.customHtml ?? "") : undefined}
     />
   );
 }

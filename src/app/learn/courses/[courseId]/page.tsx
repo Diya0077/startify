@@ -20,10 +20,12 @@ import {
   Video,
 } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api-client";
+import { UnifiedVideoPlayer, type EmbedConfigPayload } from "@/components/lms/unified-video-player";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import type { VideoProvider } from "@/server/models/lms.model";
 
 interface PlayerLesson {
   id: string;
@@ -31,7 +33,9 @@ interface PlayerLesson {
   title: string;
   description?: string;
   videoUrl?: string;
-  videoProvider: "YOUTUBE" | "VIMEO" | "MP4" | "NONE";
+  videoProvider: VideoProvider;
+  videoAvailabilityStatus?: string;
+  embedConfig?: EmbedConfigPayload;
   durationMinutes: number;
   resources?: Array<{ id?: string; title: string; url: string; type: "PDF" | "LINK" | "ASSIGNMENT" }>;
   quizQuestions?: Array<{ id: string; question: string; options: string[]; correctIndex: number }>;
@@ -43,29 +47,6 @@ interface PlayerData {
   enrollment: { id: string; status: string };
   progress: { completedLessonIds: string[]; lastLessonId?: string; percentComplete: number };
   sections: Array<{ id: string; title: string; lessons: PlayerLesson[] }>;
-}
-
-function getSafeEmbedUrl(provider: PlayerLesson["videoProvider"], rawUrl?: string): string | null {
-  if (!rawUrl) return null;
-  try {
-    const parsed = new URL(rawUrl);
-    if (provider === "YOUTUBE") {
-      let videoId = "";
-      if (parsed.hostname === "youtu.be") {
-        videoId = parsed.pathname.slice(1).split("/")[0] || "";
-      } else {
-        videoId = parsed.searchParams.get("v") || parsed.pathname.split("/").pop() || "";
-      }
-      return videoId ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}` : null;
-    }
-    if (provider === "VIMEO") {
-      const videoId = parsed.pathname.split("/").filter(Boolean).pop() || "";
-      return videoId ? `https://player.vimeo.com/video/${encodeURIComponent(videoId)}` : null;
-    }
-    return rawUrl;
-  } catch {
-    return null;
-  }
 }
 
 export default function CoursePlayerPage() {
@@ -181,8 +162,6 @@ export default function CoursePlayerPage() {
     );
   }
 
-  const embedUrl = activeLesson ? getSafeEmbedUrl(activeLesson.videoProvider, activeLesson.videoUrl) : null;
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/95 backdrop-blur">
@@ -247,25 +226,21 @@ export default function CoursePlayerPage() {
       </header>
 
       <div className="mx-auto grid max-w-7xl gap-6 p-4 lg:grid-cols-12 lg:p-6">
-        <div className="space-y-5 lg:col-span-8">
+        <div className="min-w-0 space-y-5 lg:col-span-8">
           <div className="overflow-hidden rounded-2xl border border-slate-800 bg-black shadow-2xl">
-            {activeLesson && embedUrl ? (
-              activeLesson.videoProvider === "MP4" ? (
-                <video src={embedUrl} controls className="aspect-video w-full" />
-              ) : (
-                <iframe
-                  src={embedUrl}
-                  title={activeLesson.title}
-                  className="aspect-video w-full"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
-              )
+            {activeLesson ? (
+              <UnifiedVideoPlayer
+                title={activeLesson.title}
+                provider={activeLesson.videoProvider}
+                videoUrl={activeLesson.videoUrl}
+                embedConfig={activeLesson.embedConfig}
+                availabilityStatus={activeLesson.videoAvailabilityStatus}
+              />
             ) : (
               <div className="flex aspect-video flex-col items-center justify-center bg-slate-900 px-6 text-center">
                 <Video className="mb-3 h-10 w-10 text-slate-500" />
                 <p className="text-sm font-medium text-slate-300">
-                  {activeLesson ? "Text / Resource Lesson" : "Select a lesson from the curriculum"}
+                  Select a lesson from the curriculum
                 </p>
               </div>
             )}

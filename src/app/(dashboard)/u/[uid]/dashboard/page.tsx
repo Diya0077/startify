@@ -16,6 +16,7 @@ import { formatMoney } from "@/lib/money";
 import { resolveTenantContext } from "@/server/auth/tenant";
 import { getDashboardOverview } from "@/server/services/analytics.service";
 import { OverviewChart } from "@/components/dashboard/overview-chart";
+import { OverviewBreakdownChart } from "@/components/dashboard/overview-breakdown-chart";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -38,7 +39,10 @@ export default async function DashboardOverviewPage({
     {
       title: "Total Revenue",
       value: formatMoney(kpis.revenueMinor, ctx.business.currency),
-      sub: "Verified customer payments",
+      sub:
+        kpis.courseCreatorRevenueMinor > 0
+          ? `Includes ${formatMoney(kpis.courseCreatorRevenueMinor, ctx.business.currency)} course share`
+          : "Verified customer & course earnings",
       icon: CreditCard,
       iconBg: "bg-blue-500/12 text-blue-600 dark:bg-blue-500/20 dark:text-sky-400",
       href: `${baseHref}/payments`,
@@ -52,9 +56,9 @@ export default async function DashboardOverviewPage({
       href: `${baseHref}/customers`,
     },
     {
-      title: `Total ${term.bookingPlural}`,
-      value: String(kpis.totalBookings),
-      sub: `${kpis.todaysBookings} scheduled today`,
+      title: `${term.bookingPlural} & Enrollments`,
+      value: `${kpis.totalBookings} / ${kpis.totalEnrollments}`,
+      sub: `${kpis.todaysBookings} scheduled today · ${kpis.publishedCoursesCount} courses`,
       icon: CalendarClock,
       iconBg: "bg-violet-500/12 text-violet-600 dark:bg-violet-500/20 dark:text-violet-400",
       href: `${baseHref}/bookings`,
@@ -124,19 +128,33 @@ export default async function DashboardOverviewPage({
         })}
       </div>
 
-      {/* 2-Column Main Workspace Row: Revenue Overview Chart | Recent Activity Feed */}
-      <div className="grid gap-6 lg:grid-cols-[1.65fr_1fr]">
+      {/* 2-Column Main Analytics Row: 14-Day Velocity Chart | Lead Conversion & Revenue Mix */}
+      <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
         <OverviewChart
           data={overview.revenueTrend}
           currency={ctx.business.currency}
           bookingLabel={term.bookingPlural}
         />
 
+        <OverviewBreakdownChart
+          leadFunnel={overview.leadFunnel}
+          directRevenueMinor={kpis.directRevenueMinor}
+          courseCreatorRevenueMinor={kpis.courseCreatorRevenueMinor}
+          pendingPaymentsMinor={kpis.pendingPaymentsMinor}
+          publishedCoursesCount={kpis.publishedCoursesCount}
+          activeServicesCount={kpis.activeServicesCount}
+          totalEnrollments={kpis.totalEnrollments}
+          currency={ctx.business.currency}
+        />
+      </div>
+
+      {/* 2-Column Operations Row: Recent Activity Feed | Top Services & Courses */}
+      <div className="grid gap-6 lg:grid-cols-2">
         <Card className="flex flex-col border-border/70">
           <CardHeader className="flex flex-row items-center justify-between pb-3">
             <div>
               <CardTitle className="text-base">Recent Activity</CardTitle>
-              <CardDescription>Latest CRM, booking & invoice events</CardDescription>
+              <CardDescription>Latest CRM, booking &amp; invoice events</CardDescription>
             </div>
             <Link
               href={`${baseHref}/leads`}
@@ -177,10 +195,69 @@ export default async function DashboardOverviewPage({
             )}
           </CardContent>
         </Card>
+
+        <Card className="border-border/70">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <div>
+              <CardTitle className="text-base">Top Courses &amp; {term.servicePlural}</CardTitle>
+              <CardDescription>Live enrollments and confirmed bookings</CardDescription>
+            </div>
+            <Link
+              href={overview.topCourses.length > 0 ? `${baseHref}/courses` : `${baseHref}/services`}
+              className="text-xs font-semibold text-primary hover:underline"
+            >
+              View all
+            </Link>
+          </CardHeader>
+          <CardContent>
+            {overview.topCourses.length === 0 && topServices.length === 0 ? (
+              <p className="py-10 text-center text-xs text-muted-foreground">
+                No {term.bookingPlural.toLowerCase()} or course enrollments recorded yet.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {overview.topCourses.map((crs) => (
+                  <div
+                    key={crs.courseId}
+                    className="flex items-center justify-between rounded-xl border border-border/60 p-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold">{crs.title}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {crs.category} · {crs.enrollmentsCount} enrolled student(s)
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold">
+                      {crs.estimatedValueMinor > 0
+                        ? formatMoney(crs.estimatedValueMinor, ctx.business.currency)
+                        : "Free"}
+                    </span>
+                  </div>
+                ))}
+                {topServices.map((svc) => (
+                  <div
+                    key={svc.serviceId}
+                    className="flex items-center justify-between rounded-xl border border-border/60 p-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold">{svc.name}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {svc.category} · {svc.bookingsCount} booking(s)
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold">
+                      {formatMoney(svc.revenueMinor, ctx.business.currency)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
-      {/* 3-Column Bottom Cards: Growth & Leads | Playbook & Site | Top Services */}
-      <div className="grid gap-6 lg:grid-cols-3">
+      {/* 2-Column Bottom Shortcut Row: AI Growth & Leads | Public Storefront */}
+      <div className="grid gap-6 lg:grid-cols-2">
         <Card className="flex flex-col justify-between border-border/70">
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -248,44 +325,6 @@ export default async function DashboardOverviewPage({
             >
               Edit in Elementor →
             </Link>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border/70">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <div>
-              <CardTitle className="text-base">Top {term.servicePlural}</CardTitle>
-              <CardDescription>Ranked by confirmed bookings</CardDescription>
-            </div>
-            <Link href={`${baseHref}/services`} className="text-xs font-semibold text-primary hover:underline">
-              View all
-            </Link>
-          </CardHeader>
-          <CardContent>
-            {topServices.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">
-                No {term.bookingPlural.toLowerCase()} recorded yet.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {topServices.map((svc) => (
-                  <div
-                    key={svc.serviceId}
-                    className="flex items-center justify-between rounded-xl border border-border/60 p-3 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-xs">{svc.name}</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {svc.category} · {svc.bookingsCount} booking(s)
-                      </p>
-                    </div>
-                    <span className="text-xs font-bold">
-                      {formatMoney(svc.revenueMinor, ctx.business.currency)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
           </CardContent>
         </Card>
       </div>

@@ -42,14 +42,38 @@ export async function renderEmailTemplate(element: ReactElement): Promise<string
   return render(element);
 }
 
+export interface EmailAttachmentInput {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 export async function deliverEmail(params: {
   to: string;
   subject: string;
   html: string;
   replyTo?: string;
+  attachments?: EmailAttachmentInput[];
 }): Promise<{ status: "SENT" | "SKIPPED" | "FAILED"; error?: string }> {
   const logoPath = path.join(process.cwd(), "public", "logo.png");
   const needsLogo = params.html.includes("cid:startify-logo") && fs.existsSync(logoPath);
+
+  const mailAttachments = [
+    ...(needsLogo
+      ? [
+          {
+            filename: "logo.png",
+            path: logoPath,
+            cid: "startify-logo",
+          },
+        ]
+      : []),
+    ...(params.attachments ?? []).map((att) => ({
+      filename: att.filename,
+      content: att.content,
+      contentType: att.contentType || "application/pdf",
+    })),
+  ];
 
   // 1. Prefer Gmail App Password via Nodemailer as requested
   const transporter = getGmailTransporter();
@@ -60,17 +84,7 @@ export async function deliverEmail(params: {
         to: params.to,
         subject: params.subject,
         html: params.html,
-        ...(needsLogo
-          ? {
-              attachments: [
-                {
-                  filename: "logo.png",
-                  path: logoPath,
-                  cid: "startify-logo",
-                },
-              ],
-            }
-          : {}),
+        ...(mailAttachments.length > 0 ? { attachments: mailAttachments } : {}),
         ...(params.replyTo ? { replyTo: params.replyTo } : {}),
       });
       return { status: "SENT" };
@@ -86,22 +100,27 @@ export async function deliverEmail(params: {
   const resend = getResendClient();
   if (resend) {
     try {
+      const resendAttachments = [
+        ...(needsLogo
+          ? [
+              {
+                filename: "logo.png",
+                content: fs.readFileSync(logoPath),
+                contentId: "startify-logo",
+              },
+            ]
+          : []),
+        ...(params.attachments ?? []).map((att) => ({
+          filename: att.filename,
+          content: att.content,
+        })),
+      ];
       const res = await resend.emails.send({
         from: getDefaultFromAddress(),
         to: params.to,
         subject: params.subject,
         html: params.html,
-        ...(needsLogo
-          ? {
-              attachments: [
-                {
-                  filename: "logo.png",
-                  content: fs.readFileSync(logoPath),
-                  contentId: "startify-logo",
-                },
-              ],
-            }
-          : {}),
+        ...(resendAttachments.length > 0 ? { attachments: resendAttachments } : {}),
         ...(params.replyTo ? { replyTo: params.replyTo } : {}),
       });
       if (res.error) {

@@ -4,18 +4,26 @@ import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import {
   Calendar,
+  Download,
   FileText,
   Loader2,
   Mail,
   Pencil,
   Phone,
   Plus,
+  Printer,
   Search,
   Trash2,
   UserCheck,
+  X,
 } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { formatMoney } from "@/lib/money";
+import {
+  downloadInvoicePdf,
+  generateInvoicePdfBlobUrl,
+  type PdfInvoiceInput,
+} from "@/lib/pdf/invoice-pdf";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmAlertDialog } from "@/components/ui/confirm-alert-dialog";
@@ -27,6 +35,10 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 
+interface CustomerInvoiceRecord extends PdfInvoiceInput {
+  id: string;
+}
+
 interface CustomerItem {
   id: string;
   name: string;
@@ -35,10 +47,12 @@ interface CustomerItem {
   company?: string;
   address?: string;
   gstin?: string;
+  tags?: string[];
   notes?: string;
   source?: string;
   totalBookings: number;
   totalSpentMinor: number;
+  invoices?: CustomerInvoiceRecord[];
   createdAt: string;
 }
 
@@ -51,14 +65,7 @@ interface CustomerDetail {
     priceMinor: number;
     serviceId?: { name?: string };
   }>;
-  invoices: Array<{
-    id: string;
-    invoiceNumber: string;
-    status: string;
-    totalMinor: number;
-    balanceDueMinor: number;
-    issueDate: string;
-  }>;
+  invoices: CustomerInvoiceRecord[];
   activities: Array<{
     id: string;
     type: string;
@@ -95,6 +102,30 @@ export default function CustomersPage() {
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteBody, setNoteBody] = useState("");
+  const [previewInvoice, setPreviewInvoice] = useState<CustomerInvoiceRecord | null>(null);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfGenerating, setPdfGenerating] = useState(false);
+  const [ownerBrandTheme, setOwnerBrandTheme] = useState<{
+    primaryColor: string;
+    logoUrl?: string;
+  }>({ primaryColor: "#2563eb" });
+
+  async function openInvoiceModal(inv: CustomerInvoiceRecord) {
+    setPreviewInvoice(inv);
+    setPdfBlobUrl(null);
+    setPdfGenerating(true);
+    try {
+      const url = await generateInvoicePdfBlobUrl(inv, {
+        primaryColor: ownerBrandTheme.primaryColor,
+        businessLogoUrl: ownerBrandTheme.logoUrl,
+      });
+      setPdfBlobUrl(url);
+    } catch {
+      toast.error("Could not render PDF preview");
+    } finally {
+      setPdfGenerating(false);
+    }
+  }
 
   const loadCustomers = useCallback(async () => {
     setLoading(true);
@@ -107,9 +138,11 @@ export default function CustomersPage() {
       const data = await apiFetch<{
         items: CustomerItem[];
         totalPages: number;
+        ownerBrandTheme?: { primaryColor: string; logoUrl?: string };
       }>(`/api/customers?${qs.toString()}`);
       setItems(data.items);
       setTotalPages(data.totalPages);
+      if (data.ownerBrandTheme) setOwnerBrandTheme(data.ownerBrandTheme);
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "Failed to load customers");
     } finally {
@@ -226,7 +259,7 @@ export default function CustomersPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Customers</h1>
           <p className="text-sm text-muted-foreground">
-            Manage client profiles, contact history, bookings, and invoices.
+            Manage client profiles, Startify Learn course students, contact history, bookings, and invoices.
           </p>
         </div>
         <Button onClick={openCreate}>
@@ -264,7 +297,7 @@ export default function CustomersPage() {
               <UserCheck className="h-8 w-8 text-muted-foreground" />
               <p className="text-sm font-medium">No customers found</p>
               <p className="text-xs text-muted-foreground">
-                Add your first customer or convert a qualified lead from the Leads pipeline.
+                Add your first customer, convert a qualified lead, or enroll students via Startify Learn.
               </p>
               <Button size="sm" variant="outline" onClick={openCreate} className="mt-2">
                 Add Customer
@@ -278,6 +311,7 @@ export default function CustomersPage() {
                     <th className="py-2.5 pr-4 font-medium">Customer</th>
                     <th className="py-2.5 pr-4 font-medium">Contact</th>
                     <th className="py-2.5 pr-4 font-medium">Bookings</th>
+                    <th className="py-2.5 pr-4 font-medium">Course / Invoices</th>
                     <th className="py-2.5 pr-4 font-medium">Total Spent</th>
                     <th className="py-2.5 text-right font-medium">Actions</th>
                   </tr>
@@ -286,13 +320,20 @@ export default function CustomersPage() {
                   {items.map((c) => (
                     <tr key={c.id} className="hover:bg-muted/30">
                       <td className="py-3 pr-4">
-                        <button
-                          type="button"
-                          onClick={() => void openDetail(c.id)}
-                          className="text-left font-medium text-foreground hover:text-primary hover:underline"
-                        >
-                          {c.name}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void openDetail(c.id)}
+                            className="text-left font-medium text-foreground hover:text-primary hover:underline"
+                          >
+                            {c.name}
+                          </button>
+                          {(c.source === "STARTIFY_LEARN" || c.tags?.includes("Course Student")) && (
+                            <Badge variant="secondary" className="text-[10px]">
+                              Course Student
+                            </Badge>
+                          )}
+                        </div>
                         {c.company && <p className="text-xs text-muted-foreground">{c.company}</p>}
                       </td>
                       <td className="py-3 pr-4 text-xs text-muted-foreground">
@@ -308,6 +349,36 @@ export default function CustomersPage() {
                         )}
                       </td>
                       <td className="py-3 pr-4 text-xs">{c.totalBookings}</td>
+                      <td className="py-3 pr-4 text-xs">
+                        {c.invoices && c.invoices.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {c.invoices.slice(0, 2).map((inv) => (
+                              <Button
+                                key={inv.id}
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => void openInvoiceModal(inv)}
+                                className="h-7 gap-1 rounded-lg px-2 text-[11px] font-mono"
+                              >
+                                <FileText className="h-3 w-3 text-primary" />
+                                {inv.invoiceNumber}
+                              </Button>
+                            ))}
+                            {c.invoices.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => void openDetail(c.id)}
+                                className="text-[11px] font-medium text-primary hover:underline"
+                              >
+                                +{c.invoices.length - 2} more
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
                       <td className="py-3 pr-4 font-medium">{formatMoney(c.totalSpentMinor)}</td>
                       <td className="py-3 text-right">
                         <div className="inline-flex items-center gap-1">
@@ -499,12 +570,39 @@ export default function CustomersPage() {
                 ) : (
                   <div className="space-y-2">
                     {detail.invoices.map((inv) => (
-                      <div key={inv.id} className="flex items-center justify-between rounded-lg border border-border/60 p-2.5 text-xs">
+                      <div key={inv.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 p-2.5 text-xs">
                         <div>
-                          <p className="font-medium">{inv.invoiceNumber}</p>
-                          <p className="text-muted-foreground">{formatMoney(inv.totalMinor)}</p>
+                          <p className="font-mono font-medium">{inv.invoiceNumber}</p>
+                          <p className="text-muted-foreground">
+                            {formatMoney(inv.totalMinor, inv.currency)} · {new Date(inv.issueDate).toLocaleDateString()}
+                          </p>
                         </div>
-                        <Badge variant="outline">{inv.status}</Badge>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant={inv.status === "PAID" ? "default" : "outline"}>{inv.status}</Badge>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => void openInvoiceModal(inv)}
+                            className="h-7 px-2 text-[11px]"
+                          >
+                            <FileText className="mr-1 h-3 w-3" /> View
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              void downloadInvoicePdf(inv, {
+                                primaryColor: ownerBrandTheme.primaryColor,
+                                businessLogoUrl: ownerBrandTheme.logoUrl,
+                              })
+                            }
+                            className="h-7 px-2 text-[11px]"
+                          >
+                            <Download className="mr-1 h-3 w-3" /> PDF
+                          </Button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -547,6 +645,90 @@ export default function CustomersPage() {
         loading={deleting}
         onConfirm={confirmDeleteCustomer}
       />
+
+      {/* Customer / Course Student Branded PDF Invoice Viewer Modal */}
+      <Dialog
+        open={Boolean(previewInvoice)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPreviewInvoice(null);
+            setPdfBlobUrl(null);
+          }
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[94vh] overflow-hidden border-border/80 bg-muted/40 p-0 sm:max-w-4xl"
+        >
+          {previewInvoice && (
+            <div className="flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-background/95 px-5 py-3 backdrop-blur">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-primary" />
+                  <span className="text-sm font-semibold">{previewInvoice.invoiceNumber}.pdf</span>
+                  <Badge variant={previewInvoice.status === "PAID" ? "default" : "outline"}>
+                    {previewInvoice.status}
+                  </Badge>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      void downloadInvoicePdf(previewInvoice, {
+                        primaryColor: ownerBrandTheme.primaryColor,
+                        businessLogoUrl: ownerBrandTheme.logoUrl,
+                      })
+                    }
+                  >
+                    <Download className="mr-1.5 h-3.5 w-3.5" /> Download PDF
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (pdfBlobUrl) {
+                        window.open(pdfBlobUrl, "_blank", "noopener,noreferrer");
+                      } else {
+                        window.print();
+                      }
+                    }}
+                  >
+                    <Printer className="mr-1.5 h-3.5 w-3.5" /> Print
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setPreviewInvoice(null);
+                      setPdfBlobUrl(null);
+                    }}
+                    aria-label="Close invoice preview"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="h-[78vh] w-full bg-slate-900 p-3 sm:p-4">
+                {pdfGenerating || !pdfBlobUrl ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-300">
+                    <Loader2 className="h-6 w-6 animate-spin text-blue-400" />
+                    <span className="text-xs">Rendering invoice PDF...</span>
+                  </div>
+                ) : (
+                  <iframe
+                    title={`Invoice ${previewInvoice.invoiceNumber} PDF`}
+                    src={pdfBlobUrl}
+                    className="h-full w-full rounded-xl border border-slate-700 bg-white shadow-2xl"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

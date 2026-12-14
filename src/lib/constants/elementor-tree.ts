@@ -20,7 +20,8 @@ export type ElementorWidgetType =
   | "payment"
   | "social"
   | "navbar"
-  | "footer";
+  | "footer"
+  | "html";
 
 export interface ResponsiveVisibility {
   desktop?: boolean;

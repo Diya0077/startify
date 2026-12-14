@@ -17,6 +17,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { WebsitePaymentsPanel } from "@/components/website-builder/website-payments-panel";
+import { PaymentsPayoutsPanel } from "@/components/finance/payments-payouts-panel";
 
 interface PaymentRow {
   id: string;
@@ -74,11 +75,16 @@ export default function PaymentsPage() {
       <Tabs defaultValue="website-payments" className="w-full">
         <TabsList>
           <TabsTrigger value="website-payments">Website Payment Methods (UPI / QR / Razorpay)</TabsTrigger>
+          <TabsTrigger value="marketplace-payouts">LMS Payouts &amp; Earnings</TabsTrigger>
           <TabsTrigger value="ledger">Transactions Ledger</TabsTrigger>
         </TabsList>
 
         <TabsContent value="website-payments" className="mt-4">
           <WebsitePaymentsPanel />
+        </TabsContent>
+
+        <TabsContent value="marketplace-payouts" className="mt-4">
+          <PaymentsPayoutsPanel />
         </TabsContent>
 
         <TabsContent value="ledger" className="mt-4 space-y-4">

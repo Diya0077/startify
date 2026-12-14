@@ -9,3 +9,4 @@ export * from "./website-payment.model";
 export * from "./review.model";
 export * from "./lms.model";
 export * from "./category.model";
+export * from "./finance.model";

@@ -9,6 +9,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["ah_code_compiler_sdk", "figlet", "inquirer"],
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "ik.imagekit.io" },

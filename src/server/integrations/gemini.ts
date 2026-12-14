@@ -74,7 +74,7 @@ export async function generateBusinessAiCopy(params: {
     .join(" ");
 
   const result = await generateText({
-    model: google("gemini-2.5-flash"),
+    model: google(process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"),
     system: systemInstruction,
     prompt: params.prompt,
     maxOutputTokens: 450,

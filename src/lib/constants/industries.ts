@@ -107,8 +107,8 @@ export const INDUSTRIES: Record<IndustryId, IndustryModuleConfig> = {
     terminology: {
       staffLabel: "Mentor",
       staffPlural: "Mentors",
-      serviceLabel: "Course / Batch",
-      servicePlural: "Courses & Batches",
+      serviceLabel: "Offline Program / Service",
+      servicePlural: "Services & Programs",
       bookingLabel: "Session",
       bookingPlural: "Sessions",
       customerLabel: "Student",
